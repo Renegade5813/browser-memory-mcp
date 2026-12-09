@@ -178,3 +178,31 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         try executor.undo(first)
     }
 }
+
+@Test func advisorDistinguishesUsageImportanceAndCleanupEvidence() throws {
+    try fixture { root in
+        try write(root, "report.pdf", "verified duplicate")
+        try write(root, "report copy.pdf", "verified duplicate")
+        try write(root, "Organized/Documents/old lease.pdf", "unique")
+        try write(root, "nested/data.unknown", "unique")
+        let now = Date.now
+        let old = now.addingTimeInterval(-365 * 86_400)
+        for path in ["Organized/Documents/old lease.pdf", "nested/data.unknown"] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: root.appendingPathComponent(path).path)
+        }
+        let report = try ScanEngine().scan(root)
+        func item(_ name: String) throws -> FileEvidence {
+            try #require(report.inventory.first { $0.url.lastPathComponent == name })
+        }
+        let copy = try item("report copy.pdf")
+        let keeper = try item("report.pdf")
+        let lease = try item("old lease.pdf")
+        let unknown = try item("data.unknown")
+        #expect(report.assess(copy, lastUsed: old, now: now).verdict == "Cleanup candidate")
+        #expect(report.assess(copy, lastUsed: now, now: now).verdict == "Likely keep")
+        #expect(report.assess(keeper, lastUsed: nil, now: now).verdict == "Keep")
+        #expect(report.assess(lease, lastUsed: nil, now: now).verdict == "Likely keep")
+        #expect(report.assess(unknown, lastUsed: nil, now: now).verdict == "Keep until reviewed")
+        #expect(!report.findings.contains { $0.url.path == lease.url.path })
+    }
+}

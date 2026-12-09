@@ -50,10 +50,11 @@ public struct ScanEngine: Sendable {
         let installers: Set<String> = ["dmg", "pkg", "mpkg"]
         var entries: [(url: URL, stamp: Stamp)] = []
         var findings: [Finding] = []
+        var inventory: [FileEvidence] = []
         var files = 0
         var bytes: Int64 = 0
         var skipped = 0
-        var pending = [(url: root, insideProject: false)]
+        var pending = [(url: root, insideProject: false, insideOrganized: false)]
 
         while let folder = pending.popLast() {
             try Task.checkCancellation()
@@ -71,13 +72,15 @@ public struct ScanEngine: Sendable {
             for entry in list {
                 let name = entry.lastPathComponent
                 let ext = entry.pathExtension.lowercased()
-                if name == "Organized" || (name.hasPrefix(".") && !GeneratedFolder.names.contains(name)) { continue }
+                if name.hasPrefix(".") && !GeneratedFolder.names.contains(name) { continue }
                 guard let stamp = try? Stamp.read(entry), stamp.kind != .other, stamp.device == rootDevice else {
                     skipped += 1
                     continue
                 }
                 if stamp.kind == .directory {
-                    if GeneratedFolder.names.contains(name) {
+                    if folder.insideOrganized && GeneratedFolder.names.contains(name) {
+                        continue
+                    } else if GeneratedFolder.names.contains(name) {
                         guard let reason = GeneratedFolder.evidence(entry),
                               let tree = try? TreeSummary.read(entry, device: stamp.device) else {
                             skipped += 1
@@ -89,16 +92,19 @@ public struct ScanEngine: Sendable {
                         let detail = manualReview
                             ? "\(tree.files) files. Inspect for local changes or personal files. This folder is excluded from suggested cleanup."
                             : "\(tree.files) files in this build folder. Inspect for local changes before moving the folder."
+                        inventory.append(FileEvidence(url: entry, stamp: stamp, bytes: tree.bytes, insideProject: insideProject))
                         findings.append(Finding(url: entry, category: .buildOutput, bytes: tree.bytes,
                             reason: reason, detail: detail, requiresManualReview: manualReview,
                             verification: .generated(stamp: stamp, digest: tree.digest)))
                     } else if packages.contains(ext) {
                         skipped += 1
                     } else {
-                        pending.append((entry, insideProject))
+                        pending.append((entry, insideProject, folder.insideOrganized || name == "Organized"))
                     }
                     continue
                 }
+                inventory.append(FileEvidence(url: entry, stamp: stamp, bytes: stamp.length, insideProject: insideProject))
+                if folder.insideOrganized { continue }
                 files += 1
                 if stamp.links == 1 { bytes += stamp.allocated }
                 if !insideProject && stamp.links == 1 && (OrganizeFolder.match(entry) != nil || installers.contains(ext)) {
@@ -154,6 +160,6 @@ public struct ScanEngine: Sendable {
             if a.bytes != b.bytes { return a.bytes > b.bytes }
             return a.url.path < b.url.path
         }
-        return ScanReport(root: root, scannedFiles: files, scannedBytes: bytes, skipped: skipped, findings: findings)
+        return ScanReport(root: root, scannedFiles: files, scannedBytes: bytes, skipped: skipped, findings: findings, inventory: inventory, duplicateKeepers: keepers)
     }
 }

@@ -55,6 +55,8 @@ public struct ScanReport: Sendable {
     public let scannedBytes: Int64
     public let skipped: Int
     public let findings: [Finding]
+    public let inventory: [FileEvidence]
+    let duplicateKeepers: Set<URL>
 
     private var storageFindings: [Finding] {
         findings.filter { ($0.category == .duplicate || $0.category == .buildOutput) && $0.bytes > 0 && !$0.requiresManualReview }

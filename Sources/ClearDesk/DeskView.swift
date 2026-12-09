@@ -5,6 +5,7 @@ struct DeskView: View {
     @Bindable var desk: DeskModel
     @Binding var showHistory: Bool
     @State private var confirmation: ReviewBatch?
+    @State private var showAdvisor = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,6 +45,11 @@ struct DeskView: View {
                 Task { await desk.apply(batch) }
             }
         }
+        .sheet(isPresented: $showAdvisor) {
+            if let report = desk.report {
+                FileAdvisorView(report: report, initialFile: desk.evidence?.url)
+            }
+        }
         .sheet(isPresented: $showHistory) { HistoryView(desk: desk) }
         .sheet(isPresented: $desk.showOutcomes) { OutcomesView(desk: desk) }
     }
@@ -74,6 +80,12 @@ struct DeskView: View {
             }
             Button { showHistory = true } label: {
                 Label("Action History", systemImage: "clock.arrow.circlepath")
+            }
+            if let report = desk.report {
+                Button { showAdvisor = true } label: {
+                    Label("File Advisor", systemImage: "bubble.left.and.text.bubble.right")
+                }
+                .disabled(report.inventory.isEmpty || desk.work != nil)
             }
             if desk.root != nil {
                 Button { Task { await desk.rescan() } } label: {
