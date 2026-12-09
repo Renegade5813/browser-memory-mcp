@@ -16,6 +16,7 @@ extension ClearDeskCore.Category {
 struct ReviewView: View {
     @Bindable var desk: DeskModel
     let report: ScanReport
+    let openAdvisor: () -> Void
 
     private struct FindingGroup: Identifiable {
         let category: ClearDeskCore.Category
@@ -109,7 +110,7 @@ struct ReviewView: View {
                 Spacer()
                 Picker("Filter findings", selection: $desk.filter) {
                     Text("All categories").tag(nil as ClearDeskCore.Category?)
-                    ForEach(ClearDeskCore.Category.allCases, id: \.self) { category in
+                    ForEach(ClearDeskCore.Category.allCases.filter { $0 != .manualTrash }, id: \.self) { category in
                         Text(category.title).tag(Optional(category))
                     }
                 }
@@ -130,11 +131,16 @@ struct ReviewView: View {
                           systemImage: "tray")
                 } description: {
                     Text(report.findings.isEmpty
-                         ? "Choose another folder or try the demo to see sample findings."
+                         ? (report.inventory.isEmpty ? "Choose another folder or try the demo."
+                            : "Browse this folder with File Advisor to review individual files.")
                          : "Choose another category to see more results.")
                 } actions: {
                     if report.findings.isEmpty {
-                        Button("Try Demo") { Task { await desk.tryDemo() } }
+                        if report.inventory.isEmpty {
+                            Button("Try Demo") { Task { await desk.tryDemo() } }
+                        } else {
+                            Button("Browse Files", action: openAdvisor)
+                        }
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -202,6 +208,7 @@ struct ReviewView: View {
                         Text(item.url.path).font(.caption).foregroundStyle(.secondary)
                     }
                     Divider()
+                    Button("Ask File Advisor", systemImage: "bubble.left.and.text.bubble.right", action: openAdvisor)
                     detailBlock("Why it was flagged", item.reason)
                     if !item.detail.isEmpty { detailBlock("Scan details", item.detail) }
                     if let keeper = item.keeper { detailBlock("Matching copy to keep", keeper.path) }

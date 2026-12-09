@@ -1,3 +1,4 @@
+import AppKit
 import ClearDeskCore
 import SwiftUI
 
@@ -85,9 +86,9 @@ struct OutcomesView: View {
                     Text(outcome.finding.url.path).font(.caption).foregroundStyle(.secondary)
                     if let action = outcome.action {
                         Text(action.category == .organize ? "Moved to \(action.destination.path)" : "Moved to Trash")
-                    } else {
-                        Text(outcome.error ?? "No completed action was reported.")
-                            .foregroundStyle(.secondary)
+                    }
+                    if let error = outcome.error {
+                        Text(error).foregroundStyle(.secondary)
                     }
                 }
                 .textSelection(.enabled)
@@ -126,7 +127,14 @@ struct HistoryView: View {
                 }
             }
             if let message = desk.journalMessage {
-                Text(message).font(.callout).textSelection(.enabled)
+                HStack {
+                    Text(message).font(.callout).textSelection(.enabled)
+                    if let url = desk.journalReveal {
+                        Button("Reveal in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                }
             }
             if let work = desk.work {
                 HStack {
@@ -138,28 +146,35 @@ struct HistoryView: View {
                 ContentUnavailableView("No Actions to Undo", systemImage: "clock.arrow.circlepath")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(desk.entries.reversed()) { entry in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(entry.action.original.lastPathComponent).fontWeight(.medium)
-                                Text(entry.action.original.path)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(entry.action.date.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(desk.entries.reversed()) { entry in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(entry.action.original.lastPathComponent).fontWeight(.medium)
+                                    Text(entry.action.original.path)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                    Text(entry.action.date.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                let isChecking = desk.journalReveal == entry.action.destination
+                                Button(isChecking ? "Check Restore" : "Undo") { Task { await desk.undo(entry) } }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel(isChecking
+                                        ? "Check restore of \(entry.action.original.lastPathComponent)"
+                                        : "Undo change to \(entry.action.original.lastPathComponent)")
+                                    .disabled(!desk.canModify)
                             }
-                            .textSelection(.enabled)
-                            Spacer()
-                            Button("Undo") { Task { await desk.undo(entry) } }
-                                .accessibilityLabel("Undo change to \(entry.action.original.lastPathComponent)")
-                                .disabled(!desk.canModify)
+                            .padding(10)
+                            Divider()
                         }
-                        .padding(.vertical, 4)
                     }
                 }
-                .listStyle(.bordered)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
             }
             HStack {
                 Spacer()

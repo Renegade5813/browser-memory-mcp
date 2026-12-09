@@ -33,7 +33,7 @@ struct DeskView: View {
                         .padding(.vertical, 10)
                         .background(.orange.opacity(0.12))
                 }
-                ReviewView(desk: desk, report: report)
+                ReviewView(desk: desk, report: report) { showAdvisor = true }
                     .safeAreaInset(edge: .bottom, spacing: 0) { footer }
             } else {
                 landing
@@ -48,11 +48,13 @@ struct DeskView: View {
         }
         .sheet(isPresented: $showAdvisor) {
             if let report = desk.report, let root = desk.root {
-                FileAdvisorView(report: report, initialFile: desk.evidence?.url, accessRoot: root,
-                                canTrash: desk.canModify) { item in
-                    showAdvisor = false
-                    Task { await desk.trashManually(item) }
+                FileAdvisorView(desk: desk, report: report, initialFile: desk.evidence?.url, accessRoot: root)
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(desk.error ?? "This folder is unavailable.")
+                    Button("Done") { showAdvisor = false }
                 }
+                .padding(24)
             }
         }
         .sheet(isPresented: $showHistory) { HistoryView(desk: desk) }
@@ -91,6 +93,7 @@ struct DeskView: View {
                     Label("File Advisor", systemImage: "bubble.left.and.text.bubble.right")
                 }
                 .disabled(report.inventory.isEmpty || desk.work != nil)
+                .help("Browse files, ask about them, or move a file to Trash yourself.")
             }
             if desk.root != nil {
                 Button { Task { await desk.rescan() } } label: {

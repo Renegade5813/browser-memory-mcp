@@ -231,7 +231,14 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         let finding = try #require(report.manualTrashFinding(for: item))
         let worker = CleanupExecutor()
         let action = try #require(worker.apply([finding], under: report.root).first?.action)
+        let afterTrash = try ScanEngine().scan(root)
+        #expect(!afterTrash.inventory.contains { $0.url.path == item.url.path })
+        #expect(!FileManager.default.fileExists(atPath: action.original.path))
         try worker.undo(action)
+        // Finder may have already put the same item back before the next Undo request.
+        try worker.undo(action)
+        let afterUndo = try ScanEngine().scan(root)
+        #expect(afterUndo.inventory.contains { $0.url.path == item.url.path })
         #expect(try String(contentsOf: item.url, encoding: .utf8) == "personal data")
     }
 }

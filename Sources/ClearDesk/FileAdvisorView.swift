@@ -6,11 +6,10 @@ import FoundationModels
 #endif
 
 struct FileAdvisorView: View {
+    let desk: DeskModel
     let report: ScanReport
     let initialFile: URL?
     let accessRoot: URL
-    let canTrash: Bool
-    let trash: (FileEvidence) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var selected: URL?
@@ -22,6 +21,7 @@ struct FileAdvisorView: View {
     @State private var replyError: String?
     @State private var includeContents = true
     @State private var pendingTrash: FileEvidence?
+    @State private var confirmsTrash = false
 
     private struct Exchange: Identifiable {
         let id = UUID()
@@ -47,6 +47,21 @@ struct FileAdvisorView: View {
                 Spacer()
                 Button("Done") { dismiss() }
             }
+            if let work = desk.work {
+                ProgressView(work).controlSize(.small)
+            } else if let issue = desk.journalError {
+                Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            } else if let outcome = desk.manualOutcome {
+                if let action = outcome.action {
+                    Label("Moved “\(action.original.lastPathComponent)” to Trash. Restore it from Action History.",
+                          systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label("Couldn’t move “\(outcome.finding.url.lastPathComponent)” to Trash. \(outcome.error ?? "")",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+            }
             Divider()
             HSplitView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -56,13 +71,17 @@ struct FileAdvisorView: View {
                         ForEach(visibleFiles) { item in
                             VStack(alignment: .leading) {
                                 Text(item.url.lastPathComponent).lineLimit(1)
-                                Text(relativePath(item.url)).font(.caption)
-                                    .foregroundStyle(.secondary).lineLimit(1)
+                                if case let path = relativePath(item.url), path != item.url.lastPathComponent {
+                                    Text(path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }
                             .tag(item.id)
                         }
                     }
-                    if visibleFiles.isEmpty { Text("No matching files").foregroundStyle(.secondary) }
+                    if visibleFiles.isEmpty {
+                        Text(report.inventory.isEmpty ? "No files left in this folder" : "No matching files")
+                            .foregroundStyle(.secondary)
+                    }
                     if visibleFiles.count == 200 {
                         Text("Showing up to 200 files. Search by name or path.").font(.caption)
                     }
@@ -82,15 +101,17 @@ struct FileAdvisorView: View {
             guard selected == nil else { return }
             if let initialFile, let match = report.inventory.first(where: { $0.url.path == initialFile.path }) {
                 selected = match.id
-                search = relativePath(match.url)
             } else {
                 selected = report.inventory.first?.id
             }
         }
+        .onChange(of: file?.id) {
+            if file == nil { selected = visibleFiles.first?.id }
+        }
         .task(id: selected) {
-            guard let selected else { return }
-            readingUsage = true
             lastUsed = nil
+            readingUsage = selected != nil
+            guard let selected else { return }
             let date = await Task.detached(priority: .utility) {
                 guard let item = MDItemCreateWithURL(kCFAllocatorDefault, selected as CFURL) else { return nil as Date? }
                 return MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date
@@ -106,11 +127,12 @@ struct FileAdvisorView: View {
             question = ""
             replyError = nil
         }
-        .alert("Move this file to Trash?", isPresented: Binding(
-            get: { pendingTrash != nil }, set: { if !$0 { pendingTrash = nil } }
-        ), presenting: pendingTrash) { item in
-            Button("Cancel", role: .cancel) {}
-            Button("Move to Trash", role: .destructive) { trash(item) }
+        .alert("Move this file to Trash?", isPresented: $confirmsTrash, presenting: pendingTrash) { item in
+            Button("Cancel", role: .cancel) { pendingTrash = nil }
+            Button("Move to Trash", role: .destructive) {
+                pendingTrash = nil
+                Task { await desk.trashManually(item) }
+            }
         } message: { item in
             Text("“\(item.url.lastPathComponent)” can be restored from Action History while it remains in Trash.")
         }
@@ -129,7 +151,9 @@ struct FileAdvisorView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(file.url.lastPathComponent).font(.title3.bold())
-                        Text(relativePath(file.url)).foregroundStyle(.secondary)
+                        if case let path = relativePath(file.url), path != file.url.lastPathComponent {
+                            Text(path).foregroundStyle(.secondary)
+                        }
                         Text("Metadata assessment · \(assessment.verdict)").font(.headline).foregroundStyle(.teal)
                         Text("\(diskSize(file.bytes)) · Modified \(file.modified.formatted(date: .abbreviated, time: .omitted))")
                         if let lastUsed {
@@ -146,7 +170,9 @@ struct FileAdvisorView: View {
                         ForEach(conversation) { exchange in
                             Divider()
                             Text(exchange.question).font(.headline)
-                            Text(exchange.answer)
+                            Text((try? AttributedString(markdown: exchange.answer,
+                                                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                                 ?? AttributedString(exchange.answer))
                         }
                         if let replyError {
                             Text(replyError).foregroundStyle(.secondary)
@@ -172,8 +198,11 @@ struct FileAdvisorView: View {
                 }
                 Spacer()
                 if !file.isDirectory {
-                    Button("Move to Trash…", systemImage: "trash") { pendingTrash = file }
-                        .disabled(!canTrash)
+                    Button("Move to Trash…", systemImage: "trash") {
+                        pendingTrash = file
+                        confirmsTrash = true
+                    }
+                    .disabled(!desk.canModify)
                 }
             }
             Text("Tell the advisor why you saved this file or what you’re trying to decide. Chat runs on this Mac.")
@@ -183,7 +212,7 @@ struct FileAdvisorView: View {
                     Button("Do I still need it?") { submit("What might I personally need this file for, and what would I lose if I removed it?", about: file) }
                     Button("What should I check?") { submit("What should I check before removing this file?", about: file) }
                 }
-                .disabled(replyTask != nil || readingUsage)
+                .disabled(replyTask != nil || readingUsage || desk.work != nil)
             }
             HStack {
                 TextField("Ask about this file", text: $question)
@@ -191,14 +220,14 @@ struct FileAdvisorView: View {
                 Button("Ask") { submit(question, about: file) }
                     .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .disabled(unavailable != nil || replyTask != nil || readingUsage)
+            .disabled(unavailable != nil || replyTask != nil || readingUsage || desk.work != nil)
         }
         .padding(.leading, 14)
     }
 
     private func submit(_ input: String, about file: FileEvidence) {
         let input = String(input.trimmingCharacters(in: .whitespacesAndNewlines).prefix(750))
-        guard !input.isEmpty, replyTask == nil, !readingUsage, advisorUnavailable() == nil else { return }
+        guard !input.isEmpty, replyTask == nil, !readingUsage, desk.work == nil, advisorUnavailable() == nil else { return }
         question = ""
         replyError = nil
         let assessment = report.assess(file, lastUsed: lastUsed)

@@ -80,6 +80,8 @@ final class DeskModel {
     var planMessage: String?
     var error: String?
     var journalMessage: String?
+    var journalReveal: URL?
+    private(set) var manualOutcome: ActionOutcome?
     var outcomes: [ActionOutcome] = []
     var showOutcomes = false
 
@@ -161,14 +163,17 @@ final class DeskModel {
 
     func rescan() async {
         guard let root else { return }
-        await open(root, demo: isDemo)
+        await open(root, demo: isDemo, refreshing: true)
     }
 
-    private func open(_ url: URL, demo: Bool) async {
+    private func open(_ url: URL, demo: Bool, refreshing: Bool = false) async {
         guard work == nil else { return }
         root = url
         isDemo = demo
-        report = nil
+        if !refreshing {
+            report = nil
+            manualOutcome = nil
+        }
         selection = []
         evidenceID = nil
         filter = nil
@@ -181,6 +186,7 @@ final class DeskModel {
                 try withFolderAccess(url) { try ScanEngine().scan(url) }
             }.value
         } catch {
+            report = nil
             self.error = """
                 Could not scan \(url.path). \(error.localizedDescription)
                 Check that the folder is available and that Clear Desk has access in System Settings → Privacy & Security → Files and Folders.
@@ -232,16 +238,17 @@ final class DeskModel {
     func apply(_ batch: ReviewBatch) async {
         guard canModify, root == batch.root, !batch.findings.isEmpty,
               selected.map(\.id) == batch.findings.map(\.id) else { return }
-        await applyReviewedBatch(batch)
+        await applyReviewedBatch(batch, showResults: true)
     }
 
     func trashManually(_ file: FileEvidence) async {
         guard canModify, let report, let root,
               let finding = report.manualTrashFinding(for: file) else { return }
-        await applyReviewedBatch(ReviewBatch(root: root, findings: [finding]))
+        manualOutcome = nil
+        await applyReviewedBatch(ReviewBatch(root: root, findings: [finding]), showResults: false)
     }
 
-    private func applyReviewedBatch(_ batch: ReviewBatch) async {
+    private func applyReviewedBatch(_ batch: ReviewBatch, showResults: Bool) async {
         work = "Checking action history…"
         await saveJournal()
         guard journalError == nil else {
@@ -260,31 +267,43 @@ final class DeskModel {
                 return (results, updatedEntries)
             }
         }.value
-        outcomes = batchResult.0
         entries = batchResult.1
-        if outcomes.contains(where: { $0.action != nil && $0.error != nil }) {
+        if showResults {
+            outcomes = batchResult.0
+        } else {
+            manualOutcome = batchResult.0.first
+        }
+        if batchResult.0.contains(where: { $0.action != nil && $0.error != nil }) {
             await saveJournal()
         }
         work = nil
-        showOutcomes = true
         await rescan()
+        if showResults { showOutcomes = true }
     }
 
     func undo(_ entry: JournalEntry) async {
         guard canModify, entries.contains(where: { $0.id == entry.id }) else { return }
         work = "Restoring \(entry.action.original.lastPathComponent)…"
         journalMessage = nil
+        journalReveal = nil
         do {
             try await Task.detached(priority: .userInitiated) {
                 try withFolderAccess(entry.root) { try CleanupExecutor().undo(entry.action) }
             }.value
             entries.removeAll { $0.id == entry.id }
+            if manualOutcome?.action?.id == entry.id { manualOutcome = nil }
             journalMessage = "Restored \(entry.action.original.path)."
             await saveJournal()
             work = nil
             if root != nil { await rescan() }
         } catch {
-            journalMessage = "Could not restore \(entry.action.original.path). \(error.localizedDescription)"
+            let denied = (error as? POSIXError).map { $0.code == .EPERM || $0.code == .EACCES } ?? false
+            if denied, entry.action.category != .organize {
+                journalReveal = entry.action.destination
+                journalMessage = "macOS blocked direct restore. Reveal the item in Finder, choose Put Back, then return here and check the restore."
+            } else {
+                journalMessage = "Could not restore \(entry.action.original.lastPathComponent). \(error.localizedDescription)"
+            }
             work = nil
         }
     }

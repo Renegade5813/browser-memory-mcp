@@ -87,6 +87,12 @@ public struct CleanupExecutor: Sendable {
     public func undo(_ action: CompletedAction) throws {
         let scope = try FolderScope(action.root)
         let original = try scope.checked(action.original)
+        let targetParent = try DirectoryHandle(original.deletingLastPathComponent())
+        guard try targetParent.stamp().isSameObject(as: action.originalParent) else { throw CleanupError.invalidDestination }
+        if let current = try? targetParent.stamp(of: original.lastPathComponent) {
+            guard current.isSameObject(as: action.stamp) else { throw CleanupError.occupied }
+            return
+        }
         let stored = action.destination
         if action.category == .organize {
             let directory = scope.root.appendingPathComponent("Organized").path + "/"
@@ -96,8 +102,6 @@ public struct CleanupExecutor: Sendable {
                   try physicalURL(stored).path == stored.path else { throw CleanupError.invalidDestination }
         }
         let sourceParent = try DirectoryHandle(stored.deletingLastPathComponent())
-        let targetParent = try DirectoryHandle(original.deletingLastPathComponent())
-        guard try targetParent.stamp().isSameObject(as: action.originalParent) else { throw CleanupError.invalidDestination }
         try checkedMove(stored.lastPathComponent, from: sourceParent, to: targetParent,
                         as: original.lastPathComponent, expected: action.stamp)
     }
@@ -109,24 +113,12 @@ public struct CleanupExecutor: Sendable {
     }
 
     private func trash(_ url: URL, from source: DirectoryHandle, expected: Stamp) throws -> URL {
-        let folder = try physicalURL(FileManager.default.url(for: .trashDirectory, in: .userDomainMask,
-                                                               appropriateFor: url, create: true))
-        guard folder.pathComponents.contains(".Trash") || folder.pathComponents.contains(".Trashes") else {
-            throw CleanupError.invalidDestination
-        }
-        let target = try DirectoryHandle(folder)
-        guard try target.stamp().device == expected.device else { throw CleanupError.invalidDestination }
-        let originalName = url.lastPathComponent
-        let ext = url.pathExtension
-        let base = String(url.deletingPathExtension().lastPathComponent.prefix(45))
-        for name in [originalName, base + " (Clear Desk " + UUID().uuidString.prefix(8) + ")" + (ext.isEmpty ? "" : "." + ext)] {
-            do {
-                try checkedMove(originalName, from: source, to: target, as: name, expected: expected)
-                return folder.appendingPathComponent(name)
-            } catch CleanupError.occupied {
-                continue
-            }
-        }
-        throw CleanupError.occupied
+        guard try physicalURL(url).path == url.path,
+              try Stamp.read(url) == expected,
+              try source.stamp(of: url.lastPathComponent) == expected else { throw CleanupError.changed }
+        var result: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+        guard let result else { throw CleanupError.missingTrashLocation }
+        return result as URL
     }
 }
