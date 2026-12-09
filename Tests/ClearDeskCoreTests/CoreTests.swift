@@ -242,3 +242,27 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         #expect(try String(contentsOf: item.url, encoding: .utf8) == "personal data")
     }
 }
+
+@Test func duplicateAdviceDistinguishesTheCopyFromItsKeeperAndRespectsRecentUse() throws {
+    try fixture { root in
+        try write(root, "Brief.pdf", "same document")
+        try write(root, "Brief copy.pdf", "same document")
+        try write(root, "Unrelated.txt", "only one copy")
+        let report = try ScanEngine().scan(root)
+        let copy = try #require(report.inventory.first { $0.url.lastPathComponent == "Brief copy.pdf" })
+        let keeper = try #require(report.inventory.first { $0.url.lastPathComponent == "Brief.pdf" })
+        let unrelated = try #require(report.inventory.first { $0.url.lastPathComponent == "Unrelated.txt" })
+        let now = Date.now
+
+        let advice = try #require(report.duplicateAdvice(for: copy, lastUsed: nil, now: now))
+        #expect(advice.recommendation == "Cleanup candidate")
+        #expect(advice.reason.contains("Brief.pdf"))
+        #expect(advice.check.contains("this path"))
+        let recent = try #require(report.duplicateAdvice(for: copy, lastUsed: now, now: now))
+        #expect(recent.recommendation == "Review before removing")
+        #expect(recent.reason.contains("last 30 days"))
+        let original = try #require(report.duplicateAdvice(for: keeper, lastUsed: nil, now: now))
+        #expect(original.recommendation == "Keep this copy")
+        #expect(report.duplicateAdvice(for: unrelated, lastUsed: nil, now: now) == nil)
+    }
+}

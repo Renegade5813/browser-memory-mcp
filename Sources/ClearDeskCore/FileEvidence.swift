@@ -24,7 +24,31 @@ public struct FileAssessment: Sendable {
     public let reasons: [String]
 }
 
+public struct DuplicateAdvice: Sendable {
+    public let recommendation: String
+    public let reason: String
+    public let check: String
+}
+
 extension ScanReport {
+    public func duplicateAdvice(for file: FileEvidence, lastUsed: Date?, now: Date = .now) -> DuplicateAdvice? {
+        if duplicateKeepers.contains(file.url) {
+            return DuplicateAdvice(
+                recommendation: "Keep this copy",
+                reason: "Clear Desk selected this file as the copy to retain.",
+                check: "Review the other copy if you want to free space."
+            )
+        }
+        guard let keeper = findings.first(where: { $0.url.path == file.url.path })?.keeper else { return nil }
+        let recentlyUsed = usedRecently(lastUsed, now: now)
+        let match = "At scan time, the file contents matched “\(keeper.lastPathComponent)” exactly."
+        return DuplicateAdvice(
+            recommendation: recentlyUsed ? "Review before removing" : "Cleanup candidate",
+            reason: recentlyUsed ? "\(match) Spotlight reports that you used this item in the last 30 days." : match,
+            check: "Keep “\(keeper.lastPathComponent)” and check whether a shortcut, workflow, or app relies on this path."
+        )
+    }
+
     public func manualTrashFinding(for file: FileEvidence) -> Finding? {
         guard !file.isDirectory, file.url.path.hasPrefix(root.path + "/") else { return nil }
         return Finding(url: file.url, category: .manualTrash, bytes: file.stamp.allocated,
@@ -36,7 +60,7 @@ extension ScanReport {
     public func assess(_ file: FileEvidence, lastUsed: Date?, now: Date = .now) -> FileAssessment {
         let finding = findings.first { $0.url.path == file.url.path }
         var reasons: [String] = []
-        let recentlyUsed = lastUsed.map { now.timeIntervalSince($0) <= 30 * 86_400 } ?? false
+        let recentlyUsed = usedRecently(lastUsed, now: now)
         if recentlyUsed { reasons.append("Spotlight reports use within the last 30 days.") }
         if lastUsed == nil { reasons.append("Spotlight has no last-used date for this item.") }
         let name = file.url.deletingPathExtension().lastPathComponent.lowercased()
@@ -69,4 +93,9 @@ extension ScanReport {
         if let finding { reasons.append(contentsOf: [finding.reason, finding.detail]) }
         return FileAssessment(verdict: verdict, reasons: reasons)
     }
+}
+
+private func usedRecently(_ date: Date?, now: Date) -> Bool {
+    guard let date else { return false }
+    return date <= now && now.timeIntervalSince(date) <= 30 * 86_400
 }
