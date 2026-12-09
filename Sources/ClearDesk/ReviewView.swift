@@ -7,6 +7,7 @@ extension ClearDeskCore.Category {
         case .duplicate: "square.on.square"
         case .buildOutput: "hammer"
         case .installer: "shippingbox"
+        case .manualTrash: "trash"
         case .organize: "folder"
         }
     }

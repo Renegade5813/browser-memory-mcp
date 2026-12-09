@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Category: String, Codable, CaseIterable, Sendable {
-    case duplicate, buildOutput, installer, organize
+    case duplicate, buildOutput, installer, organize, manualTrash
 
     public var title: String {
         switch self {
@@ -9,6 +9,7 @@ public enum Category: String, Codable, CaseIterable, Sendable {
         case .buildOutput: "Generated files"
         case .installer: "Installers to review"
         case .organize: "Files to organize"
+        case .manualTrash: "Manually selected files"
         }
     }
 }

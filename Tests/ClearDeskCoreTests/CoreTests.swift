@@ -206,3 +206,32 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         #expect(!report.findings.contains { $0.url.path == lease.url.path })
     }
 }
+
+@Test func advisorReadsBoundedTextAndRejectsReplacedFile() throws {
+    try fixture { root in
+        let path = "notes.txt"
+        try write(root, path, String(repeating: "a", count: 2999) + "📝rest")
+        let report = try ScanEngine().scan(root)
+        let item = try #require(report.inventory.first)
+        let text = try item.readExcerpt(under: report.root)
+        let excerpt = try #require(text)
+        #expect(excerpt.isPartial)
+        #expect(excerpt.text.utf8.count == 2999)
+        try write(root, path, "Replacement file")
+        #expect(throws: CleanupError.changed) { try item.readExcerpt(under: report.root) }
+    }
+}
+
+@Test func allowsManuallyTrashingAndRestoringUnflaggedFile() throws {
+    try fixture { root in
+        try write(root, "nested/unique.unknown", "personal data")
+        let report = try ScanEngine().scan(root)
+        #expect(report.findings.isEmpty)
+        let item = try #require(report.inventory.first)
+        let finding = try #require(report.manualTrashFinding(for: item))
+        let worker = CleanupExecutor()
+        let action = try #require(worker.apply([finding], under: report.root).first?.action)
+        try worker.undo(action)
+        #expect(try String(contentsOf: item.url, encoding: .utf8) == "personal data")
+    }
+}

@@ -13,7 +13,7 @@ public enum DemoFolder {
         let receipt = Data("%PDF-1.1\nSynthetic demo receipt\n%%EOF\n".utf8)
         try receipt.write(to: root.appendingPathComponent("Travel receipt.pdf"), options: .withoutOverwriting)
         try receipt.write(to: root.appendingPathComponent("Travel receipt copy.pdf"), options: .withoutOverwriting)
-        try Data("Example notes for next week. This is a unique file.".utf8)
+        try Data("Class demo notes. Bring the signed project rubric on Friday. The professor approved an alternate demo format, and this is the only note of that decision. Follow up before submitting the project.".utf8)
             .write(to: root.appendingPathComponent("Meeting notes.txt"), options: .withoutOverwriting)
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"green\"/></svg>"
         try Data(svg.utf8).write(to: root.appendingPathComponent("Sketch.svg"), options: .withoutOverwriting)

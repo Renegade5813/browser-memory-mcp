@@ -44,7 +44,7 @@ private enum ActionJournal {
     }
 }
 
-private func withFolderAccess<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
+func withFolderAccess<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     return try work()
@@ -131,8 +131,9 @@ final class DeskModel {
     func chooseFolder() {
         guard work == nil else { return }
         let panel = NSOpenPanel()
-        panel.title = "Choose a Folder to Scan"
-        panel.prompt = "Scan Folder"
+        panel.title = "Give Clear Desk Folder Access"
+        panel.message = "Choose a folder to scan. File Advisor can read a selected text file when you ask it to include the contents."
+        panel.prompt = "Allow Folder Access"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
@@ -231,6 +232,16 @@ final class DeskModel {
     func apply(_ batch: ReviewBatch) async {
         guard canModify, root == batch.root, !batch.findings.isEmpty,
               selected.map(\.id) == batch.findings.map(\.id) else { return }
+        await applyReviewedBatch(batch)
+    }
+
+    func trashManually(_ file: FileEvidence) async {
+        guard canModify, let report, let root,
+              let finding = report.manualTrashFinding(for: file) else { return }
+        await applyReviewedBatch(ReviewBatch(root: root, findings: [finding]))
+    }
+
+    private func applyReviewedBatch(_ batch: ReviewBatch) async {
         work = "Checking action history…"
         await saveJournal()
         guard journalError == nil else {

@@ -7,9 +7,11 @@ public struct FileEvidence: Identifiable, Sendable {
     public let modified: Date
     public let isDirectory: Bool
     public let insideProject: Bool
+    let stamp: Stamp
 
     init(url: URL, stamp: Stamp, bytes: Int64, insideProject: Bool) {
         self.url = url
+        self.stamp = stamp
         self.bytes = bytes
         self.modified = Date(timeIntervalSince1970: Double(stamp.modified))
         self.isDirectory = stamp.kind == .directory
@@ -23,6 +25,14 @@ public struct FileAssessment: Sendable {
 }
 
 extension ScanReport {
+    public func manualTrashFinding(for file: FileEvidence) -> Finding? {
+        guard !file.isDirectory, file.url.path.hasPrefix(root.path + "/") else { return nil }
+        return Finding(url: file.url, category: .manualTrash, bytes: file.stamp.allocated,
+                       reason: "You selected this file for Trash.",
+                       detail: "You can restore it from Action History while it remains in Trash.",
+                       requiresManualReview: true, verification: .regular(file.stamp))
+    }
+
     public func assess(_ file: FileEvidence, lastUsed: Date?, now: Date = .now) -> FileAssessment {
         let finding = findings.first { $0.url.path == file.url.path }
         var reasons: [String] = []

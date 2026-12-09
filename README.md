@@ -17,7 +17,9 @@ The script builds and locally signs the app. Run `bash scripts/test.sh` to verif
 
 After scanning, open **File Advisor** and search for a file. The assessment uses verified duplicate or generated-output evidence, file names, project context, modification time, and Spotlight’s last-used date when available. Missing usage data is common and stays unknown. The advisor includes organized files, while the cleanup planner continues to exclude them.
 
-On macOS 26 or later with Apple Intelligence enabled and its model ready, ask questions such as “Do I still need this?” or “What should I check before removing it?” Chat uses Apple’s on-device Foundation Model and the selected file’s metadata, with no file contents or cleanup controls. Older Macs and devices without the model still show assessments and evidence.
+On macOS 26 or later with Apple Intelligence enabled and its model ready, ask questions such as “Do I still need this?” or “What should I check before removing it?” Chat uses Apple’s on-device Foundation Model. For supported plain-text files, the advisor can read up to 3,000 bytes from the start of the selected file when you ask. Turn off **Include a text excerpt when I ask** for metadata-only chat. Mention why you saved the file so the advisor can consider your own context. Older Macs and devices without the model still show assessments and evidence.
+
+On launch, choose **Allow Folder Access** to authorize the folder you want to scan. Optional Full Disk Access is managed in macOS System Settings. Select a regular file and use **Move to Trash** to remove it yourself, even if it has no cleanup recommendation. This action requires confirmation and is recorded in Action History. The model has no file-move controls.
 
 ## Demo
 

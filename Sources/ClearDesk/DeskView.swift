@@ -1,3 +1,4 @@
+import AppKit
 import ClearDeskCore
 import SwiftUI
 
@@ -46,8 +47,12 @@ struct DeskView: View {
             }
         }
         .sheet(isPresented: $showAdvisor) {
-            if let report = desk.report {
-                FileAdvisorView(report: report, initialFile: desk.evidence?.url)
+            if let report = desk.report, let root = desk.root {
+                FileAdvisorView(report: report, initialFile: desk.evidence?.url, accessRoot: root,
+                                canTrash: desk.canModify) { item in
+                    showAdvisor = false
+                    Task { await desk.trashManually(item) }
+                }
             }
         }
         .sheet(isPresented: $showHistory) { HistoryView(desk: desk) }
@@ -123,7 +128,7 @@ struct DeskView: View {
                     Text(desk.error == nil ? "Make room in a folder" : "Folder unavailable")
                         .font(.system(size: 40, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text(desk.error ?? "Find exact duplicates, review likely build output, and organize loose files. Choose which changes to apply after the scan.")
+                    Text(desk.error ?? "Give Clear Desk access to a folder to scan it, ask about your files, and choose what to organize or move to Trash.")
                         .foregroundStyle(.secondary)
                         .font(.body)
                         .multilineTextAlignment(.center)
@@ -131,7 +136,7 @@ struct DeskView: View {
                         .frame(maxWidth: 510)
                     HStack(spacing: 12) {
                         Button(action: desk.chooseFolder) {
-                            Label("Choose Folder…", systemImage: "folder")
+                            Label("Allow Folder Access…", systemImage: "folder")
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.teal)
@@ -142,9 +147,17 @@ struct DeskView: View {
                         }
                     }
                     .controlSize(.large)
-                    Text("Scans run on this Mac. The demo uses generated sample files.")
+                    Button("Full Disk Access Settings…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                    Text("Full Disk Access is optional. Choose which folder to scan even if you grant broader access. The demo uses sample files.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 470)
                 }
                 .padding(32)
             }

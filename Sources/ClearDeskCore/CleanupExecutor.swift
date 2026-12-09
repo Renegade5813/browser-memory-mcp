@@ -73,7 +73,8 @@ public struct CleanupExecutor: Sendable {
                 destination = target.appendingPathComponent(name)
                 try checkedMove(name, from: sourceParent, to: targetHandle, as: name, expected: stamp)
             } else {
-                guard finding.category == .installer, ["dmg", "pkg", "mpkg"].contains(source.pathExtension.lowercased()) else {
+                let installer = finding.category == .installer && ["dmg", "pkg", "mpkg"].contains(source.pathExtension.lowercased())
+                guard finding.category == .manualTrash || installer else {
                     throw CleanupError.invalidDestination
                 }
                 destination = try trash(source, from: sourceParent, expected: stamp)
