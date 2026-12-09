@@ -1,0 +1,292 @@
+import AppKit
+import ClearDeskCore
+import Foundation
+import Observation
+
+struct ReviewBatch: Identifiable {
+    let id = UUID()
+    let root: URL
+    let findings: [Finding]
+
+    var moves: [Finding] { findings.filter { $0.category == .organize } }
+    var removals: [Finding] { findings.filter { $0.category != .organize } }
+    var trashBytes: Int64 { estimatedBytes(removals) }
+}
+
+struct JournalEntry: Identifiable, Codable, Sendable {
+    let action: CompletedAction
+    let root: URL
+    var id: UUID { action.id }
+}
+
+private enum ActionJournal {
+    static func supportDirectory() throws -> URL {
+        try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true
+        ).appendingPathComponent("ClearDesk", isDirectory: true)
+    }
+
+    static func load() throws -> [JournalEntry] {
+        let url = try supportDirectory().appendingPathComponent("ActionJournal.json")
+        do {
+            return try JSONDecoder().decode([JournalEntry].self, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+    }
+
+    static func save(_ entries: [JournalEntry]) throws {
+        let directory = try supportDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(entries)
+        try data.write(to: directory.appendingPathComponent("ActionJournal.json"), options: .atomic)
+    }
+}
+
+private func withFolderAccess<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    return try work()
+}
+
+func estimatedBytes(_ findings: [Finding]) -> Int64 {
+    findings.reduce(0) { total, item in
+        let (sum, overflow) = total.addingReportingOverflow(max(0, item.bytes))
+        return overflow ? Int64.max : sum
+    }
+}
+
+func diskSize(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
+
+@MainActor @Observable
+final class DeskModel {
+    private(set) var root: URL?
+    private(set) var report: ScanReport?
+    private(set) var isDemo = false
+    private(set) var work: String?
+    private(set) var entries: [JournalEntry] = []
+    private(set) var journalError: String?
+    private var journalLoaded = false
+    private var journalDirty = false
+
+    var selection: Set<UUID> = []
+    var filter: ClearDeskCore.Category?
+    var evidenceID: UUID?
+    var goal = "100"
+    var goalUnit: GoalUnit = .megabytes
+    var planMessage: String?
+    var error: String?
+    var journalMessage: String?
+    var outcomes: [ActionOutcome] = []
+    var showOutcomes = false
+
+    enum GoalUnit: String, CaseIterable, Identifiable {
+        case megabytes = "MB"
+        case gigabytes = "GB"
+
+        var id: Self { self }
+        var multiplier: Decimal { self == .megabytes ? 1_000_000 : 1_000_000_000 }
+    }
+
+    var goalBytes: Int64? {
+        let input = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = try? Decimal(input, format: .number.locale(.current), lenient: false),
+              value > 0 else { return nil }
+        let bytes = value * goalUnit.multiplier
+        guard bytes >= 1, bytes <= Decimal(Int64.max) else { return nil }
+        return NSDecimalNumber(decimal: bytes).int64Value
+    }
+
+    var selected: [Finding] { report?.findings.filter { selection.contains($0.id) } ?? [] }
+    var evidence: Finding? { report?.findings.first { $0.id == evidenceID } }
+    var canModify: Bool { work == nil && journalLoaded && journalError == nil }
+
+    func loadJournal() async {
+        guard !journalLoaded, work == nil else { return }
+        work = "Opening action history…"
+        defer { work = nil }
+        do {
+            entries = try await Task.detached(priority: .utility) { try ActionJournal.load() }.value
+            journalLoaded = true
+            journalError = nil
+        } catch {
+            journalError = "Action history could not be opened. \(error.localizedDescription)"
+        }
+    }
+
+    func retryJournal() async {
+        guard work == nil else { return }
+        if !journalLoaded {
+            await loadJournal()
+        } else if journalDirty {
+            work = "Saving action history…"
+            defer { work = nil }
+            await saveJournal()
+        }
+    }
+
+    func chooseFolder() {
+        guard work == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Folder to Scan"
+        panel.prompt = "Scan Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await open(url, demo: false) }
+    }
+
+    func tryDemo() async {
+        guard work == nil else { return }
+        work = "Creating sample files…"
+        error = nil
+        do {
+            let url = try await Task.detached(priority: .userInitiated) {
+                let parent = try ActionJournal.supportDirectory().appendingPathComponent("Demos", isDirectory: true)
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                return try DemoFolder.create(in: parent)
+            }.value
+            work = nil
+            await open(url, demo: true)
+        } catch {
+            work = nil
+            self.error = "The demo folder could not be created. \(error.localizedDescription)"
+        }
+    }
+
+    func rescan() async {
+        guard let root else { return }
+        await open(root, demo: isDemo)
+    }
+
+    private func open(_ url: URL, demo: Bool) async {
+        guard work == nil else { return }
+        root = url
+        isDemo = demo
+        report = nil
+        selection = []
+        evidenceID = nil
+        filter = nil
+        planMessage = nil
+        error = nil
+        work = "Scanning \(url.lastPathComponent)…"
+        defer { work = nil }
+        do {
+            report = try await Task.detached(priority: .userInitiated) {
+                try withFolderAccess(url) { try ScanEngine().scan(url) }
+            }.value
+        } catch {
+            self.error = """
+                Could not scan \(url.path). \(error.localizedDescription)
+                Check that the folder is available and that Clear Desk has access in System Settings → Privacy & Security → Files and Folders.
+                """
+        }
+    }
+
+    func select(_ finding: Finding, included: Bool) {
+        if included {
+            selection.insert(finding.id)
+        } else {
+            selection.remove(finding.id)
+        }
+        planMessage = nil
+    }
+
+    func clearSelection() {
+        selection = []
+        planMessage = nil
+    }
+
+    func suggestStorage() {
+        guard let report, let goalBytes else { return }
+        let picks = report.pickStorage(goalBytes: goalBytes)
+        let estimate = estimatedBytes(picks)
+        selection = Set(picks.map(\.id))
+        filter = nil
+        evidenceID = picks.first?.id
+        if picks.isEmpty {
+            planMessage = "No eligible storage findings were available for this goal."
+        } else if estimate < goalBytes {
+            planMessage = "Selected an estimated \(diskSize(estimate)) for Trash, short of your \(diskSize(goalBytes)) goal. Review the selected items below."
+        } else {
+            planMessage = "Selected an estimated \(diskSize(estimate)) for Trash. Review the selected items below."
+        }
+    }
+
+    func suggestOrganization() {
+        guard let report else { return }
+        let picks = report.pickOrganization()
+        selection = Set(picks.map(\.id))
+        filter = .organize
+        evidenceID = picks.first?.id
+        planMessage = picks.isEmpty
+            ? "No organization moves were suggested."
+            : "Review the selected moves and their proposed folders below."
+    }
+
+    func apply(_ batch: ReviewBatch) async {
+        guard canModify, root == batch.root, !batch.findings.isEmpty,
+              selected.map(\.id) == batch.findings.map(\.id) else { return }
+        work = "Checking action history…"
+        await saveJournal()
+        guard journalError == nil else {
+            work = nil
+            return
+        }
+        work = "Applying reviewed changes…"
+        let existingEntries = entries
+        let batchResult = await Task.detached(priority: .userInitiated) {
+            var updatedEntries = existingEntries
+            return withFolderAccess(batch.root) {
+                let results = CleanupExecutor().apply(batch.findings, under: batch.root) { action in
+                    updatedEntries.append(JournalEntry(action: action, root: batch.root))
+                    try ActionJournal.save(updatedEntries)
+                }
+                return (results, updatedEntries)
+            }
+        }.value
+        outcomes = batchResult.0
+        entries = batchResult.1
+        if outcomes.contains(where: { $0.action != nil && $0.error != nil }) {
+            await saveJournal()
+        }
+        work = nil
+        showOutcomes = true
+        await rescan()
+    }
+
+    func undo(_ entry: JournalEntry) async {
+        guard canModify, entries.contains(where: { $0.id == entry.id }) else { return }
+        work = "Restoring \(entry.action.original.lastPathComponent)…"
+        journalMessage = nil
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try withFolderAccess(entry.root) { try CleanupExecutor().undo(entry.action) }
+            }.value
+            entries.removeAll { $0.id == entry.id }
+            journalMessage = "Restored \(entry.action.original.path)."
+            await saveJournal()
+            work = nil
+            if root != nil { await rescan() }
+        } catch {
+            journalMessage = "Could not restore \(entry.action.original.path). \(error.localizedDescription)"
+            work = nil
+        }
+    }
+
+    private func saveJournal() async {
+        journalDirty = true
+        let snapshot = entries
+        do {
+            try await Task.detached(priority: .utility) { try ActionJournal.save(snapshot) }.value
+            journalDirty = false
+            journalError = nil
+        } catch {
+            journalError = "Action history could not be saved. Retry before quitting to keep the current undo history. \(error.localizedDescription)"
+        }
+    }
+}

@@ -1,14 +1,4 @@
-node_modules/
+.build/
 dist/
-build/
-.env
-.env.*
-!.env.example
-*.db
-*.db-shm
-*.db-wal
 .DS_Store
-coverage/
-.turbo/
-.vite/
-
+.swiftpm/

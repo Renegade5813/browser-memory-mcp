@@ -1,0 +1,180 @@
+import Foundation
+import Testing
+@testable import ClearDeskCore
+
+private func fixture(_ work: (URL) throws -> Void) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try work(root)
+}
+
+private func write(_ root: URL, _ path: String, _ text: String) throws {
+    let url = root.appendingPathComponent(path)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(text.utf8).write(to: url)
+}
+
+@Test func scansExactlyAndPlansSeparateActions() throws {
+    try fixture { root in
+        try write(root, "flight.pdf", "same bytes")
+        try write(root, "flight copy.pdf", "same bytes")
+        try write(root, "lease.pdf", "unique")
+        try write(root, "Installer.dmg", "manual review")
+        try write(root, "App/package.json", "{}")
+        try write(root, "App/node_modules/.package-lock.json", "{}")
+        try write(root, "App/node_modules/pkg/dist/data.js", String(repeating: "x", count: 20_000))
+        try write(root, "Mystery/node_modules/keep.txt", "not verified")
+        let report = try ScanEngine().scan(root)
+        #expect(report.findings.filter { $0.category == .duplicate }.count == 1)
+        #expect(report.findings.filter { $0.category == .buildOutput }.map(\.url.lastPathComponent) == ["node_modules"])
+        #expect(report.findings.filter { $0.category == .installer }.count == 1)
+        #expect(report.pickStorage(goalBytes: Int64.max).allSatisfy { $0.category != .installer })
+        let organized = report.pickOrganization()
+        #expect(organized.contains { $0.url.lastPathComponent == "lease.pdf" && $0.suggestedFolder == "Documents" })
+        #expect(!organized.contains { $0.url.path.contains("node_modules") })
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("flight.pdf").path))
+    }
+}
+
+@Test func refusesLinkedAndChangedFilesAndNeverOverwrites() throws {
+    try fixture { root in
+        try write(root, "note.pdf", "a note")
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("alias.pdf"),
+                                                   withDestinationURL: root.appendingPathComponent("note.pdf"))
+        let report = try ScanEngine().scan(root)
+        #expect(!report.findings.contains { $0.url.lastPathComponent == "alias.pdf" })
+        let candidate = try #require(report.pickOrganization().first)
+        try write(root, "note.pdf", "different, longer content")
+        let stale = CleanupExecutor().apply([candidate], under: root)
+        #expect(stale.first?.error != nil)
+        let rescanned = try ScanEngine().scan(root)
+        try write(root, "Organized/Documents/note.pdf", "existing copy with its own data")
+        let collision = CleanupExecutor().apply(rescanned.pickOrganization(), under: root)
+        #expect(collision.first?.action == nil)
+        let existing = try String(contentsOf: root.appendingPathComponent("Organized/Documents/note.pdf"), encoding: .utf8)
+        #expect(existing == "existing copy with its own data")
+    }
+}
+
+@Test func verifiesDuplicateKeeperBeforeMoving() throws {
+    try fixture { root in
+        try write(root, "source.pdf", "same payload")
+        try write(root, "source copy.pdf", "same payload")
+        let report = try ScanEngine().scan(root)
+        let duplicate = try #require(report.findings.first { $0.category == .duplicate })
+        let keeper = try #require(duplicate.keeper)
+        try Data("edited".utf8).write(to: keeper)
+        let outcome = CleanupExecutor().apply([duplicate], under: root)
+        #expect(outcome.first?.error != nil)
+        #expect(FileManager.default.fileExists(atPath: duplicate.url.path))
+    }
+}
+
+@Test func movesAndRestoresFilesAndNeverReplacesOriginalOnUndo() throws {
+    try fixture { root in
+        try write(root, "schedule.pdf", "important file")
+        let report = try ScanEngine().scan(root)
+        let worker = CleanupExecutor()
+        let moved = try #require(worker.apply(report.pickOrganization(), under: root).first?.action)
+        #expect(FileManager.default.fileExists(atPath: moved.destination.path))
+        #expect(!FileManager.default.fileExists(atPath: moved.original.path))
+        try write(root, "schedule.pdf", "replacement that must be kept")
+        #expect(throws: (any Error).self) { try worker.undo(moved) }
+        try FileManager.default.removeItem(at: moved.original)
+        try worker.undo(moved)
+        let restored = try String(contentsOf: moved.original, encoding: .utf8)
+        #expect(restored == "important file")
+    }
+}
+
+@Test func cannotApplyAReviewFromAnotherFolder() throws {
+    try fixture { root in
+        try write(root, "receipt.pdf", "content")
+        let report = try ScanEngine().scan(root)
+        let other = root.appendingPathComponent("Another", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        #expect(CleanupExecutor().apply(report.pickOrganization(), under: other).first?.error != nil)
+    }
+}
+
+@Test func checksGeneratedContentsAgainBeforeMoving() throws {
+    try fixture { root in
+        try write(root, "Example/Package.swift", "// Demo manifest")
+        try write(root, "Example/.build/workspace-state.json", "{}")
+        try write(root, "Example/.build/nested/output", "original generated file")
+        let report = try ScanEngine().scan(root)
+        let candidate = try #require(report.findings.first { $0.category == .buildOutput })
+        try write(root, "Example/.build/nested/output", "edited after scanning")
+        let outcomes = CleanupExecutor().apply([candidate], under: root)
+        #expect(outcomes.first?.error != nil)
+        #expect(FileManager.default.fileExists(atPath: candidate.url.path))
+    }
+}
+
+@Test func restoresAnExactDuplicateFromMacOSTrash() throws {
+    try fixture { root in
+        try write(root, "Demo Original.txt", "synthetic payload for Trash test")
+        try write(root, "Demo Original Copy.txt", "synthetic payload for Trash test")
+        let report = try ScanEngine().scan(root)
+        let duplicate = try #require(report.findings.first { $0.category == .duplicate })
+        let executor = CleanupExecutor()
+        let outcome = try #require(executor.apply([duplicate], under: root).first)
+        #expect(outcome.error == nil)
+        let action = try #require(outcome.action)
+        #expect(action.destination.pathComponents.contains(".Trash") || action.destination.pathComponents.contains(".Trashes"))
+        #expect(!FileManager.default.fileExists(atPath: action.original.path))
+        try executor.undo(action)
+        #expect(try String(contentsOf: action.original, encoding: .utf8) == "synthetic payload for Trash test")
+    }
+}
+
+@Test func neverOffersBothCopiesOfAnInstallerForRemoval() throws {
+    try fixture { root in
+        try write(root, "Driver.dmg", "synthetic installer")
+        try write(root, "Driver Copy.dmg", "synthetic installer")
+        let findings = try ScanEngine().scan(root).findings
+        #expect(findings.map(\.category) == [.duplicate])
+    }
+}
+
+@Test func leavesDependencyFoldersWithManualReviewOutOfAutomaticPlan() throws {
+    try fixture { root in
+        try write(root, "App/package.json", "{}")
+        try write(root, "App/package-lock.json", "{}")
+        try write(root, "App/node_modules/private.patch", "hand-edited dependency")
+        let report = try ScanEngine().scan(root)
+        #expect(report.findings.first?.requiresManualReview == true)
+        #expect(report.pickStorage(goalBytes: 1).isEmpty)
+    }
+}
+
+@Test func neverMovesIntoASymbolicLinkDestination() throws {
+    try fixture { root in
+        try write(root, "Notes.txt", "stay here")
+        let report = try ScanEngine().scan(root)
+        let redirected = root.appendingPathComponent("Redirected", isDirectory: true)
+        try FileManager.default.createDirectory(at: redirected, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Organized"), withDestinationURL: redirected)
+        let result = CleanupExecutor().apply(report.pickOrganization(), under: root)
+        #expect(result.first?.action == nil)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Notes.txt").path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: redirected.path).isEmpty)
+    }
+}
+
+@Test func stopsTheBatchIfWritingActionHistoryFails() throws {
+    try fixture { root in
+        try write(root, "Report.pdf", "a report")
+        try write(root, "Picture.png", "a different item")
+        let plan = try ScanEngine().scan(root).pickOrganization()
+        let executor = CleanupExecutor()
+        let result = executor.apply(plan, under: root) { _ in throw CocoaError(.fileWriteNoPermission) }
+        #expect(result.count == 2)
+        let first = try #require(result[0].action)
+        #expect(result[0].error != nil)
+        #expect(result[1].action == nil)
+        #expect(FileManager.default.fileExists(atPath: result[1].finding.url.path))
+        try executor.undo(first)
+    }
+}
