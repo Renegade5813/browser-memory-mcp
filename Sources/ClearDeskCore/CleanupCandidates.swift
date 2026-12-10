@@ -6,7 +6,7 @@ public struct CleanupCandidate: Sendable {
     public let reviewOnly: Bool
 
     public func requiresReview(lastUsed: Date?, now: Date = .now) -> Bool {
-        reviewOnly || usedRecently(lastUsed, now: now)
+        reviewOnly || (finding.category != .buildOutput && usedRecently(lastUsed, now: now))
     }
 }
 

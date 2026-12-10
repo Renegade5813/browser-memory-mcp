@@ -29,6 +29,7 @@ struct DeskView: View {
             }
         }
         .task { await desk.loadJournal() }
+        .task { await desk.refreshAdvisorModel() }
         .sheet(isPresented: $showHistory) { HistoryView(desk: desk) }
     }
 

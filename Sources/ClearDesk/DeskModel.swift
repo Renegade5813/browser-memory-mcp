@@ -48,6 +48,7 @@ func diskSize(_ bytes: Int64) -> String {
 final class DeskModel {
     private(set) var root: URL?
     private(set) var report: ScanReport?
+    private(set) var advisorModel: AdvisorModel = .apple
     private(set) var isDemo = false
     private(set) var work: String?
     private(set) var entries: [JournalEntry] = []
@@ -61,6 +62,10 @@ final class DeskModel {
     private(set) var manualOutcome: ActionOutcome?
 
     var canModify: Bool { work == nil && journalLoaded && journalError == nil }
+
+    func refreshAdvisorModel() async {
+        advisorModel = await LocalOllama.hasGemma() ? .gemma : .apple
+    }
 
     func loadJournal() async {
         guard !journalLoaded, work == nil else { return }

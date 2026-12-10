@@ -103,7 +103,7 @@ struct FileAdvisorView: View {
             Text("“\(item.url.lastPathComponent)” can be restored from Action History while it remains in Trash.")
         }
         .sheet(item: $planScope) { scope in
-            CleanupPlanView(desk: desk, report: report, folder: scope.url, accessRoot: accessRoot)
+            CleanupPlanView(desk: desk, report: report, startingFolder: scope.url, accessRoot: accessRoot)
         }
         .onDisappear { replyTask?.cancel() }
     }
@@ -128,11 +128,17 @@ struct FileAdvisorView: View {
     }
 
     private func detail(_ file: FileEvidence) -> some View {
-        let unavailable = advisorUnavailable()
+        let unavailable = desk.advisorModel.unavailable
         let hasDuplicateAdvice = report.duplicateAdvice(for: file, lastUsed: lastUsed) != nil
         let folderAdvice = report.folderAdvice(for: file)
         return VStack(alignment: .leading, spacing: 12) {
-            Text("File Advisor").font(.headline).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("File Advisor").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if unavailable == nil {
+                    Text(desk.advisorModel.name).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -233,7 +239,7 @@ struct FileAdvisorView: View {
 
     private func submit(_ input: String, about file: FileEvidence) {
         let input = String(input.trimmingCharacters(in: .whitespacesAndNewlines).prefix(750))
-        guard !input.isEmpty, replyTask == nil, !readingUsage, desk.work == nil, advisorUnavailable() == nil else { return }
+        guard !input.isEmpty, replyTask == nil, !readingUsage, desk.work == nil, desk.advisorModel.unavailable == nil else { return }
         question = ""
         replyError = nil
         if input.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "?.!")) == "do i still need this folder",
@@ -265,6 +271,7 @@ struct FileAdvisorView: View {
             """
         let contentRequested = includeContents && file.supportsContentReview
         let accessRoot = self.accessRoot
+        let model = desk.advisorModel
         replyTask = Task {
             defer {
                 if !Task.isCancelled { replyTask = nil }
@@ -282,13 +289,15 @@ struct FileAdvisorView: View {
                     }
                 }
                 try Task.checkCancellation()
-                let answer = try await generateAdvisorReply("\(prompt)\nContent evidence: \(content)")
+                let answer = try await generateAdvisorReply("\(prompt)\nContent evidence: \(content)", model: model)
                 guard !Task.isCancelled else { return }
                 conversation.append(Exchange(question: input, answer: answer))
             } catch {
                 guard !Task.isCancelled else { return }
                 question = input
-                replyError = "The on-device model couldn’t answer this question. Try asking again or rephrase the question."
+                replyError = model == .gemma
+                    ? "Gemma 4 couldn’t answer. Check that Ollama is running, then try again."
+                    : "Apple Intelligence couldn’t answer. Try again or rephrase the question."
             }
         }
     }
@@ -316,10 +325,8 @@ func advisorUnavailable() -> String? {
     return "On-device chat requires macOS 26 and Apple Intelligence. You can still browse files and use the suggested question for folders or exact duplicates."
 }
 
-private func generateAdvisorReply(_ prompt: String) async throws -> String {
-    #if canImport(FoundationModels)
-    if #available(macOS 26, *) {
-        let session = LanguageModelSession(instructions: """
+private func generateAdvisorReply(_ prompt: String, model: AdvisorModel) async throws -> String {
+    let instructions = """
             You are a conversational Mac file advisor. Answer the current question about the selected item.
             When the selected item is a folder, discuss it as a container. Cite the visible file and subfolder names
             when relevant. The provided folder assessment and counts are authoritative. Never call a folder empty
@@ -344,7 +351,13 @@ private func generateAdvisorReply(_ prompt: String) async throws -> String {
             If the user mentions another use for that exact path, explain how it changes the decision.
             When evidence pulls in both directions, use a conditional conclusion with the deciding check.
             Answer directly in at most 120 words. Avoid separate Recommendation and Reason headings.
-            """)
+            """
+    if model == .gemma {
+        return try await LocalOllama.respond(instructions: instructions, prompt: prompt, maxTokens: 360)
+    }
+    #if canImport(FoundationModels)
+    if #available(macOS 26, *) {
+        let session = LanguageModelSession(instructions: instructions)
         return try await session.respond(to: prompt, options: GenerationOptions(maximumResponseTokens: 256)).content
     }
     #endif
