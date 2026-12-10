@@ -35,10 +35,6 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         #expect(report.assess(lease, lastUsed: .now).verdict == "Likely keep")
         let suggestion = try #require(report.organizationSuggestion(for: lease))
         #expect(suggestion.organizationDestination == "Organized/Documents")
-        #expect(suggestion.answersBasicOrganizationQuestion("Should I move it?"))
-        #expect(suggestion.answersBasicOrganizationQuestion("Do I have to move this file to Documents?"))
-        #expect(!suggestion.answersBasicOrganizationQuestion("Should I move it to Trash?"))
-        #expect(!suggestion.answersBasicOrganizationQuestion("Should I move it if a shortcut needs it?"))
         #expect(!report.pickStorage(goalBytes: .max).contains { $0.url == lease.url })
         #expect(organized.contains { $0.url.lastPathComponent == "lease.pdf" && $0.suggestedFolder == "Documents" })
         #expect(!organized.contains { $0.url.path.contains("node_modules") })
@@ -273,5 +269,19 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         let original = try #require(report.duplicateAdvice(for: keeper, lastUsed: nil, now: now))
         #expect(original.recommendation == "Keep this copy")
         #expect(report.duplicateAdvice(for: unrelated, lastUsed: nil, now: now) == nil)
+    }
+}
+
+@Test func advisorScanKeepsProjectPathsAndOmitsOrganizationSuggestions() throws {
+    try fixture { root in
+        try write(root, "Meeting notes.txt", "notes at the top level")
+        try write(root, "Example/Package.swift", "// SwiftPM project marker")
+        try write(root, "Example/README.md", "# Example")
+        let report = try ScanEngine().scan(root, includeOrganizationSuggestions: false)
+        #expect(report.pickOrganization().isEmpty)
+        let readme = try #require(report.inventory.first { $0.url.lastPathComponent == "README.md" })
+        #expect(readme.insideProject)
+        #expect(readme.url.deletingLastPathComponent().lastPathComponent == "Example")
+        #expect(FileManager.default.fileExists(atPath: readme.url.path))
     }
 }

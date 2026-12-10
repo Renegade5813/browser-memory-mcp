@@ -36,23 +36,6 @@ public struct Finding: Identifiable, Codable, Sendable {
         return "Organized/\(suggestedFolder)"
     }
 
-    public var organizationAdvice: String? {
-        organizationDestination.map { destination in
-            "Moving it to \(destination) is optional. It keeps the file and its contents. If a shortcut or app expects the old location, leave it there or update the reference after moving it."
-        }
-    }
-
-    public func answersBasicOrganizationQuestion(_ question: String) -> Bool {
-        guard let destination = organizationDestination else { return false }
-        let query = question.lowercased()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))
-        let folders = [destination.lowercased(), suggestedFolder?.lowercased()].compactMap { $0 }
-        let suffix = folders.first { query.hasSuffix(" to " + $0) }
-        let subject = suffix.map { String(query.dropLast($0.count + 4)) } ?? query
-        return subject.wholeMatch(of: /(?:should|can|do) (?:i|we) (?:(?:need|have) to )?(?:move|organize) (?:it|this|this file|the file)/) != nil
-    }
-
     public var keeper: URL? {
         if case .duplicate(_, let keeper, _) = verification { return keeper }
         return nil

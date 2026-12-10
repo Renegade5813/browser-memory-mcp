@@ -42,7 +42,7 @@ enum OrganizeFolder: String {
 public struct ScanEngine: Sendable {
     public init() {}
 
-    public func scan(_ folder: URL) throws -> ScanReport {
+    public func scan(_ folder: URL, includeOrganizationSuggestions: Bool = true) throws -> ScanReport {
         let scope = try FolderScope(folder)
         let root = scope.root
         let rootDevice = try Stamp.read(root).device
@@ -148,7 +148,8 @@ public struct ScanEngine: Sendable {
                     reason: "This is an installer or disk image.",
                     detail: "Check that you can replace it if needed. Installers are excluded from the suggested cleanup.",
                     requiresManualReview: true, verification: .regular(item.stamp)))
-            } else if item.url.deletingLastPathComponent().path == root.path, let category = OrganizeFolder.match(item.url) {
+            } else if includeOrganizationSuggestions, item.url.deletingLastPathComponent().path == root.path,
+                      let category = OrganizeFolder.match(item.url) {
                 findings.append(Finding(url: item.url, category: .organize, bytes: item.stamp.allocated,
                     reason: "Grouping this file with similar files is optional.",
                     detail: "The file and its contents are kept when you organize it.",

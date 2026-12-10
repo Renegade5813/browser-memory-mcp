@@ -1,12 +1,9 @@
 import AppKit
-import ClearDeskCore
 import SwiftUI
 
 struct DeskView: View {
     @Bindable var desk: DeskModel
     @Binding var showHistory: Bool
-    @State private var confirmation: ReviewBatch?
-    @State private var showAdvisor = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,41 +21,15 @@ struct DeskView: View {
                 .padding(.vertical, 10)
                 .background(.orange.opacity(0.12))
             }
-            if let report = desk.report {
-                if let error = desk.error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 10)
-                        .background(.orange.opacity(0.12))
-                }
-                ReviewView(desk: desk, report: report) { showAdvisor = true }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+            if let report = desk.report, let root = desk.root {
+                FileAdvisorView(desk: desk, report: report, accessRoot: root)
+                    .id(root)
             } else {
                 landing
             }
         }
         .task { await desk.loadJournal() }
-        .sheet(item: $confirmation) { batch in
-            ConfirmationView(batch: batch) {
-                confirmation = nil
-                Task { await desk.apply(batch) }
-            }
-        }
-        .sheet(isPresented: $showAdvisor) {
-            if let report = desk.report, let root = desk.root {
-                FileAdvisorView(desk: desk, report: report, initialFile: desk.evidence?.url, accessRoot: root)
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(desk.error ?? "This folder is unavailable.")
-                    Button("Done") { showAdvisor = false }
-                }
-                .padding(24)
-            }
-        }
         .sheet(isPresented: $showHistory) { HistoryView(desk: desk) }
-        .sheet(isPresented: $desk.showOutcomes) { OutcomesView(desk: desk) }
     }
 
     private var header: some View {
@@ -81,19 +52,8 @@ struct DeskView: View {
                 }
             }
             Spacer()
-            if let work = desk.work, desk.report != nil {
-                ProgressView().controlSize(.small).accessibilityLabel(work)
-                Text(work).font(.callout).foregroundStyle(.secondary)
-            }
             Button { showHistory = true } label: {
                 Label("Action History", systemImage: "clock.arrow.circlepath")
-            }
-            if let report = desk.report {
-                Button { showAdvisor = true } label: {
-                    Label("File Advisor", systemImage: "bubble.left.and.text.bubble.right")
-                }
-                .disabled(report.inventory.isEmpty || desk.work != nil)
-                .help("Browse files, ask about them, or move a file to Trash yourself.")
             }
             if desk.root != nil {
                 Button { Task { await desk.rescan() } } label: {
@@ -128,10 +88,10 @@ struct DeskView: View {
                         .frame(width: 98, height: 98)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28))
                         .accessibilityHidden(true)
-                    Text(desk.error == nil ? "Make room in a folder" : "Folder unavailable")
-                        .font(.system(size: 40, weight: .semibold))
+                    Text(desk.error == nil ? "Work through a folder with File Advisor" : "Folder unavailable")
+                        .font(.system(size: 34, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text(desk.error ?? "Give Clear Desk access to a folder to scan it, ask about your files, and choose what to organize or move to Trash.")
+                    Text(desk.error ?? "Choose a folder, select a file, and ask what you want to know about it.")
                         .foregroundStyle(.secondary)
                         .font(.body)
                         .multilineTextAlignment(.center)
@@ -168,39 +128,4 @@ struct DeskView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var footer: some View {
-        let selected = desk.selected
-        let removals = selected.filter { $0.category != .organize }
-        let moveCount = selected.count - removals.count
-
-        return VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(selected.count.formatted()) selected")
-                        .font(.headline.monospacedDigit())
-                    Text("\(diskSize(estimatedBytes(removals))) estimated for Trash · \(moveCount.formatted()) to organize")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer()
-                Button("Clear Selection", action: desk.clearSelection)
-                    .disabled(selected.isEmpty || desk.work != nil)
-                Button("Review Changes…") {
-                    if let root = desk.root {
-                        confirmation = ReviewBatch(root: root, findings: selected)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.teal)
-                .disabled(selected.isEmpty || !desk.canModify)
-                .keyboardShortcut(.return, modifiers: [.command])
-            }
-            .controlSize(.large)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 13)
-        }
-        .background(.bar)
-    }
 }

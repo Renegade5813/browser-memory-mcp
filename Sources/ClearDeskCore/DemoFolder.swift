@@ -8,6 +8,8 @@ public enum DemoFolder {
         let cache = source.appendingPathComponent(".build")
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         try Data("// Demo manifest".utf8).write(to: source.appendingPathComponent("Package.swift"), options: .withoutOverwriting)
+        try Data("# Sample Project\nRun the class demo from this project folder. Its setup instructions and links are relative to this README.\n".utf8)
+            .write(to: source.appendingPathComponent("README.md"), options: .withoutOverwriting)
         try Data("{}".utf8).write(to: cache.appendingPathComponent("workspace-state.json"), options: .withoutOverwriting)
         try Data(repeating: 42, count: 8 * 1024 * 1024).write(to: cache.appendingPathComponent("compiled-demo.bin"), options: .withoutOverwriting)
         let receipt = Data("%PDF-1.1\nSynthetic demo receipt\n%%EOF\n".utf8)

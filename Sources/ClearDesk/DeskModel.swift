@@ -3,16 +3,6 @@ import ClearDeskCore
 import Foundation
 import Observation
 
-struct ReviewBatch: Identifiable {
-    let id = UUID()
-    let root: URL
-    let findings: [Finding]
-
-    var moves: [Finding] { findings.filter { $0.category == .organize } }
-    var removals: [Finding] { findings.filter { $0.category != .organize } }
-    var trashBytes: Int64 { estimatedBytes(removals) }
-}
-
 struct JournalEntry: Identifiable, Codable, Sendable {
     let action: CompletedAction
     let root: URL
@@ -50,13 +40,6 @@ func withFolderAccess<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
     return try work()
 }
 
-func estimatedBytes(_ findings: [Finding]) -> Int64 {
-    findings.reduce(0) { total, item in
-        let (sum, overflow) = total.addingReportingOverflow(max(0, item.bytes))
-        return overflow ? Int64.max : sum
-    }
-}
-
 func diskSize(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
@@ -72,38 +55,11 @@ final class DeskModel {
     private var journalLoaded = false
     private var journalDirty = false
 
-    var selection: Set<UUID> = []
-    var filter: ClearDeskCore.Category?
-    var evidenceID: UUID?
-    var goal = "100"
-    var goalUnit: GoalUnit = .megabytes
-    var planMessage: String?
-    var error: String?
-    var journalMessage: String?
-    var journalReveal: URL?
+    private(set) var error: String?
+    private(set) var journalMessage: String?
+    private(set) var journalReveal: URL?
     private(set) var manualOutcome: ActionOutcome?
-    var outcomes: [ActionOutcome] = []
-    var showOutcomes = false
 
-    enum GoalUnit: String, CaseIterable, Identifiable {
-        case megabytes = "MB"
-        case gigabytes = "GB"
-
-        var id: Self { self }
-        var multiplier: Decimal { self == .megabytes ? 1_000_000 : 1_000_000_000 }
-    }
-
-    var goalBytes: Int64? {
-        let input = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = try? Decimal(input, format: .number.locale(.current), lenient: false),
-              value > 0 else { return nil }
-        let bytes = value * goalUnit.multiplier
-        guard bytes >= 1, bytes <= Decimal(Int64.max) else { return nil }
-        return NSDecimalNumber(decimal: bytes).int64Value
-    }
-
-    var selected: [Finding] { report?.findings.filter { selection.contains($0.id) } ?? [] }
-    var evidence: Finding? { report?.findings.first { $0.id == evidenceID } }
     var canModify: Bool { work == nil && journalLoaded && journalError == nil }
 
     func loadJournal() async {
@@ -174,16 +130,12 @@ final class DeskModel {
             report = nil
             manualOutcome = nil
         }
-        selection = []
-        evidenceID = nil
-        filter = nil
-        planMessage = nil
         error = nil
         work = "Scanning \(url.lastPathComponent)…"
         defer { work = nil }
         do {
             report = try await Task.detached(priority: .userInitiated) {
-                try withFolderAccess(url) { try ScanEngine().scan(url) }
+                try withFolderAccess(url) { try ScanEngine().scan(url, includeOrganizationSuggestions: false) }
             }.value
         } catch {
             report = nil
@@ -194,91 +146,35 @@ final class DeskModel {
         }
     }
 
-    func select(_ finding: Finding, included: Bool) {
-        if included {
-            selection.insert(finding.id)
-        } else {
-            selection.remove(finding.id)
-        }
-        planMessage = nil
-    }
-
-    func clearSelection() {
-        selection = []
-        planMessage = nil
-    }
-
-    func suggestStorage() {
-        guard let report, let goalBytes else { return }
-        let picks = report.pickStorage(goalBytes: goalBytes)
-        let estimate = estimatedBytes(picks)
-        selection = Set(picks.map(\.id))
-        filter = nil
-        evidenceID = picks.first?.id
-        if picks.isEmpty {
-            planMessage = "No eligible storage findings were available for this goal."
-        } else if estimate < goalBytes {
-            planMessage = "Selected an estimated \(diskSize(estimate)) for Trash, short of your \(diskSize(goalBytes)) goal. Review the selected items below."
-        } else {
-            planMessage = "Selected an estimated \(diskSize(estimate)) for Trash. Review the selected items below."
-        }
-    }
-
-    func suggestOrganization() {
-        guard let report else { return }
-        let picks = report.pickOrganization()
-        selection = Set(picks.map(\.id))
-        filter = .organize
-        evidenceID = picks.first?.id
-        planMessage = picks.isEmpty
-            ? "No organization moves were suggested."
-            : "Review the selected moves and their proposed folders below."
-    }
-
-    func apply(_ batch: ReviewBatch) async {
-        guard canModify, root == batch.root, !batch.findings.isEmpty,
-              selected.map(\.id) == batch.findings.map(\.id) else { return }
-        await applyReviewedBatch(batch, showResults: true)
-    }
-
     func trashManually(_ file: FileEvidence) async {
         guard canModify, let report, let root,
               let finding = report.manualTrashFinding(for: file) else { return }
         manualOutcome = nil
-        await applyReviewedBatch(ReviewBatch(root: root, findings: [finding]), showResults: false)
-    }
-
-    private func applyReviewedBatch(_ batch: ReviewBatch, showResults: Bool) async {
         work = "Checking action history…"
         await saveJournal()
         guard journalError == nil else {
             work = nil
             return
         }
-        work = "Applying reviewed changes…"
+        work = "Moving \(file.url.lastPathComponent) to Trash…"
         let existingEntries = entries
-        let batchResult = await Task.detached(priority: .userInitiated) {
+        let (result, updatedEntries) = await Task.detached(priority: .userInitiated) {
             var updatedEntries = existingEntries
-            return withFolderAccess(batch.root) {
-                let results = CleanupExecutor().apply(batch.findings, under: batch.root) { action in
-                    updatedEntries.append(JournalEntry(action: action, root: batch.root))
+            return withFolderAccess(root) {
+                let results = CleanupExecutor().apply([finding], under: root) { action in
+                    updatedEntries.append(JournalEntry(action: action, root: root))
                     try ActionJournal.save(updatedEntries)
                 }
-                return (results, updatedEntries)
+                return (results.first, updatedEntries)
             }
         }.value
-        entries = batchResult.1
-        if showResults {
-            outcomes = batchResult.0
-        } else {
-            manualOutcome = batchResult.0.first
-        }
-        if batchResult.0.contains(where: { $0.action != nil && $0.error != nil }) {
+        entries = updatedEntries
+        manualOutcome = result
+        if let result, result.action != nil, result.error != nil {
             await saveJournal()
         }
         work = nil
         await rescan()
-        if showResults { showOutcomes = true }
     }
 
     func undo(_ entry: JournalEntry) async {
