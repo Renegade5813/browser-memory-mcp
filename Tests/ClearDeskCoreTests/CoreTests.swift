@@ -313,3 +313,39 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         #expect(tree.matching("Project/Empty").first?.children.first?.item.url.lastPathComponent == "Empty")
     }
 }
+
+@Test func cleanupPlanTiersUseEvidenceAndPreserveScope() throws {
+    try fixture { root in
+        try write(root, "Downloads/Brief.txt", "matching content")
+        try write(root, "Downloads/Brief copy.txt", "matching content")
+        try write(root, "Downloads/Old setup.dmg", "installer")
+        try write(root, "Downloads/abandoned.tmp", "temporary contents")
+        try write(root, "Downloads/Meeting notes.txt", "one-of-a-kind notes")
+        try write(root, "Downloads/project/Package.swift", "// manifest")
+        try write(root, "Downloads/project/src.tmp", "project contents")
+        try write(root, "Downloads/project/.build/workspace-state.json", "{}")
+        try write(root, "Downloads/project/.build/only notes.txt", "unique handwritten evidence")
+        try write(root, "Downloads/tax.tmp", "possible important record")
+        try write(root, "Downloads Backup/outside.tmp", "outside")
+        let old = Date.now.addingTimeInterval(-90 * 86_400)
+        for path in ["Downloads/Old setup.dmg", "Downloads/abandoned.tmp", "Downloads/project/src.tmp", "Downloads/tax.tmp", "Downloads Backup/outside.tmp"] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: root.appendingPathComponent(path).path)
+        }
+        let report = try ScanEngine().scan(root, includeOrganizationSuggestions: false)
+        let folder = report.root.appendingPathComponent("Downloads", isDirectory: true)
+        let candidates = report.cleanupCandidates(in: folder)
+        #expect(Set(candidates.map(\.finding.url.lastPathComponent)) == ["Brief copy.txt", "Old setup.dmg", "abandoned.tmp"])
+        #expect(candidates.first { $0.finding.url.lastPathComponent == "Old setup.dmg" }?.reviewOnly == true)
+        let scratch = try #require(candidates.first { $0.finding.url.lastPathComponent == "abandoned.tmp" })
+        #expect(scratch.requiresReview(lastUsed: .now))
+        #expect(!scratch.requiresReview(lastUsed: nil))
+        #expect(report.fileTree.children(of: folder).contains { $0.item.url.lastPathComponent == "Meeting notes.txt" })
+        let project = try #require(report.fileTree.children(of: folder).first { $0.item.url.lastPathComponent == "project" }?.item)
+        let advice = try #require(report.folderAdvice(for: project))
+        #expect(advice.answer.contains("Keep the project folder in place"))
+        #expect(advice.answer.contains("Package.swift"))
+        #expect(advice.summary.contains("2 visible files"))
+        let note = try #require(report.inventory.first { $0.url.lastPathComponent == "Meeting notes.txt" })
+        #expect(report.folderAdvice(for: note) == nil)
+    }
+}

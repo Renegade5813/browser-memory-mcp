@@ -150,31 +150,36 @@ final class DeskModel {
         guard canModify, let report, let root,
               let finding = report.manualTrashFinding(for: file) else { return }
         manualOutcome = nil
+        manualOutcome = await moveToTrash([finding], from: root).first
+    }
+
+    func moveToTrash(_ findings: [Finding], from expectedRoot: URL) async -> [ActionOutcome] {
+        guard canModify, root == expectedRoot, !findings.isEmpty else { return [] }
         work = "Checking action history…"
         await saveJournal()
         guard journalError == nil else {
             work = nil
-            return
+            return []
         }
-        work = "Moving \(file.url.lastPathComponent) to Trash…"
+        work = "Moving \(findings.count.formatted()) to Trash…"
         let existingEntries = entries
-        let (result, updatedEntries) = await Task.detached(priority: .userInitiated) {
+        let (results, updatedEntries) = await Task.detached(priority: .userInitiated) {
             var updatedEntries = existingEntries
-            return withFolderAccess(root) {
-                let results = CleanupExecutor().apply([finding], under: root) { action in
-                    updatedEntries.append(JournalEntry(action: action, root: root))
+            return withFolderAccess(expectedRoot) {
+                let results = CleanupExecutor().apply(findings, under: expectedRoot) { action in
+                    updatedEntries.append(JournalEntry(action: action, root: expectedRoot))
                     try ActionJournal.save(updatedEntries)
                 }
-                return (results.first, updatedEntries)
+                return (results, updatedEntries)
             }
         }.value
         entries = updatedEntries
-        manualOutcome = result
-        if let result, result.action != nil, result.error != nil {
+        if results.contains(where: { $0.action != nil && $0.error != nil }) {
             await saveJournal()
         }
         work = nil
         await rescan()
+        return results
     }
 
     func undo(_ entry: JournalEntry) async {

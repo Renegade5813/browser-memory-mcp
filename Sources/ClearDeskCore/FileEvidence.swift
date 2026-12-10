@@ -17,6 +17,14 @@ public struct FileEvidence: Identifiable, Sendable {
         self.isDirectory = stamp.kind == .directory
         self.insideProject = insideProject
     }
+
+    var nameSuggestsRecord: Bool {
+        guard !isDirectory else { return false }
+        let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+        let words = Set(stem.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        return !words.isDisjoint(with: ["tax", "passport", "contract", "lease", "deed", "will", "transcript", "invoice", "receipt"])
+    }
+
 }
 
 public struct FileAssessment: Sendable {
@@ -62,11 +70,8 @@ extension ScanReport {
         var reasons: [String] = []
         let recentlyUsed = usedRecently(lastUsed, now: now)
         if recentlyUsed { reasons.append("Spotlight reports use within the last 30 days.") }
-        if lastUsed == nil { reasons.append("Spotlight has no last-used date for this item.") }
-        let name = file.url.deletingPathExtension().lastPathComponent.lowercased()
-        let words = Set(name.split { !$0.isLetter && !$0.isNumber }.map(String.init))
-        let recordWords: Set<String> = ["tax", "passport", "contract", "lease", "deed", "will", "transcript", "invoice", "receipt"]
-        let possibleRecord = !file.isDirectory && !words.isDisjoint(with: recordWords)
+        if lastUsed == nil && !file.isDirectory { reasons.append("Spotlight has no last-used date for this item.") }
+        let possibleRecord = file.nameSuggestsRecord
         if possibleRecord { reasons.append("The name suggests this could be a record worth retaining.") }
         let verdict: String
         if duplicateKeepers.contains(file.url) {
@@ -82,6 +87,9 @@ extension ScanReport {
             }
         } else if finding?.category == .installer || finding?.category == .buildOutput {
             verdict = "Review first"
+        } else if file.isStaleTemporaryFile(now: now) {
+            verdict = "Cleanup candidate"
+            reasons.append("This looks like an old temporary file outside a detected project. Check whether its download or app still needs it.")
         } else if possibleRecord || file.insideProject || file.modified >= now.addingTimeInterval(-30 * 86_400) {
             verdict = "Likely keep"
             if file.insideProject { reasons.append("This file is inside a project detected by a manifest or version-control marker.") }
@@ -95,7 +103,50 @@ extension ScanReport {
     }
 }
 
-private func usedRecently(_ date: Date?, now: Date) -> Bool {
+func usedRecently(_ date: Date?, now: Date) -> Bool {
     guard let date else { return false }
     return date <= now && now.timeIntervalSince(date) <= 30 * 86_400
+}
+
+public struct FolderAdvice: Sendable {
+    public let summary: String
+    public let answer: String
+}
+
+extension ScanReport {
+    public func folderAdvice(for folder: FileEvidence) -> FolderAdvice? {
+        guard folder.isDirectory else { return nil }
+        switch fileTree.folderContents(at: folder.id) {
+        case .package:
+            return FolderAdvice(summary: "Package contents were not inspected.",
+                                answer: "Keep this package until you know which app or project it belongs to. You can inspect it in Finder.")
+        case .unreadable:
+            return FolderAdvice(summary: "The folder could not be read.",
+                                answer: "Review this folder in Finder before removing it. Clear Desk couldn’t inspect its contents.")
+        case .accessible:
+            break
+        }
+
+        let children = fileTree.children(of: folder.url)
+        let files = children.filter { !$0.item.isDirectory }
+        let folders = children.count - files.count
+        let summary = "\(files.count) visible files and \(folders) visible subfolders."
+        if let generated = findings.first(where: { $0.url.path == folder.url.path && $0.category == .buildOutput }) {
+            if generated.requiresManualReview {
+                return FolderAdvice(summary: summary, answer: "\(summary) \(generated.reason) Review its contents and confirm how you would recreate them before clearing it.")
+            }
+            return FolderAdvice(summary: summary, answer: "\(summary) \(generated.reason) It’s a cleanup candidate if you can rebuild it and there are no local changes you need.")
+        }
+        if folder.insideProject || children.contains(where: { ScanEngine.projectMarkers.contains($0.item.url.lastPathComponent) }) {
+            let examples = files.prefix(3).map { $0.item.url.lastPathComponent }.joined(separator: ", ")
+            let evidence = examples.isEmpty ? summary : "\(summary) Visible files include \(examples)."
+            return FolderAdvice(summary: summary,
+                                answer: "Keep the project folder in place. \(evidence) Review individual files if you want to clear space.")
+        }
+        if children.isEmpty {
+            return FolderAdvice(summary: summary, answer: "The scan found no visible contents. Check Finder for hidden items and whether an app expects this folder before removing it.")
+        }
+        return FolderAdvice(summary: summary,
+                            answer: "\(summary) Review the files individually. The scan doesn’t establish that they can all be replaced.")
+    }
 }

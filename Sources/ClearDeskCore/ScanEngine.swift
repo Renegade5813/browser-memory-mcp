@@ -40,6 +40,8 @@ enum OrganizeFolder: String {
 }
 
 public struct ScanEngine: Sendable {
+    static let projectMarkers: Set<String> = [".git", "Package.swift", "package.json", "Cargo.toml", "pyproject.toml", "go.mod"]
+
     public init() {}
 
     public func scan(_ folder: URL, includeOrganizationSuggestions: Bool = true) throws -> ScanReport {
@@ -69,8 +71,7 @@ public struct ScanEngine: Sendable {
                 skipped += 1
                 continue
             }
-            let projectMarkers: Set<String> = [".git", "Package.swift", "package.json", "Cargo.toml", "pyproject.toml", "go.mod"]
-            let insideProject = folder.insideProject || list.contains { projectMarkers.contains($0.lastPathComponent) }
+            let insideProject = folder.insideProject || list.contains { Self.projectMarkers.contains($0.lastPathComponent) }
 
             for entry in list {
                 let name = entry.lastPathComponent

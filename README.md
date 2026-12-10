@@ -21,13 +21,19 @@ Chat uses Apple's on-device Foundation Model on macOS 26 or later with Apple Int
 
 Use **Show in Finder** to see a file in its original folder. Use **Move to Trash** to remove an individual file and confirm the move. The advisor has no file-move controls.
 
+## Cleanup plans
+
+Choose **Make Cleanup Plan** to request a plan for the selected folder and its subfolders. With a file selected, or with no selection, it covers the whole scanned folder. Add optional priorities such as “leave installers alone.” The on-device model ranks evidence-backed candidates. Plans consider exact extra copies, verified build output, stale temporary files outside projects, and older installers. Recently used items and installers are for individual review. The plan uses scan metadata and checks for duplicate copies without reading document excerpts.
+
+Select the proposed items you want to remove and confirm **Move to Trash**. Clear Desk rechecks each approved item before moving it. If the model fails, the app can display scan evidence. User instructions require a successful model plan before items can be selected.
+
 ## Demo
 
 1. Click **Try Demo** to open a fresh folder of sample files.
 2. Select **Meeting notes.txt** and ask what you would lose if you deleted it.
 3. Select **Sample Project/README.md** and ask why its location matters.
 4. Select **Travel receipt copy.pdf** and click **Do I still need it?** to see the exact match and which copy the scan designated to keep.
-5. To demonstrate manual control, move the extra receipt to Trash. Confirm that it disappears from the list, then open **Action History** to restore it.
+5. Select a regular file or clear the selection and click **Make Cleanup Plan**. Ask to prioritize space and leave installers alone. Check an item, confirm the move, and use **Action History** if you want to restore it.
 
 Clear Desk writes its action history in `~/Library/Application Support/ClearDesk`. Use **Action History** to undo. If macOS blocks direct access to Trash, choose **Reveal in Finder**, use **Put Back** on the selected item, then return to Clear Desk and choose **Check Restore**. The moved item and original folder must still exist and the original name must be free. An abrupt process exit during a move can interrupt the history write.
 

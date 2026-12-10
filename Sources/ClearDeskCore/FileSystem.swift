@@ -172,7 +172,10 @@ struct TreeSummary {
         var bytes: Int64 = 0
         var hash = SHA256()
         var containsPersonalFormats = false
-        let personal: Set<String> = ["pdf", "doc", "docx", "pages", "key", "numbers", "pptx", "dmg", "pkg", "psd"]
+        let personal: Set<String> = [
+            "pdf", "doc", "docx", "pages", "key", "numbers", "pptx", "dmg", "pkg", "psd",
+            "txt", "md", "markdown", "csv", "rtf", "tsv"
+        ]
         var pending = [root]
         while let folder = pending.popLast() {
             let entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)

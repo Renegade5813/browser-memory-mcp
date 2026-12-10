@@ -42,6 +42,16 @@ public struct FileTree: Sendable {
         closedFolders[id, default: .accessible]
     }
 
+    public func children(of folder: URL) -> [Node] {
+        if folder.path == root.path { return roots }
+        var siblings = roots
+        while let match = siblings.first(where: { folder.path == $0.item.url.path || folder.path.hasPrefix($0.item.url.path + "/") }) {
+            if folder.path == match.item.url.path { return match.children }
+            siblings = match.children
+        }
+        return []
+    }
+
     public func matching(_ search: String) -> [Node] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return roots }

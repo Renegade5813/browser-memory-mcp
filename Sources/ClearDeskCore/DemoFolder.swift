@@ -25,6 +25,13 @@ public enum DemoFolder {
         try Data(svg.utf8).write(to: root.appendingPathComponent("Sketch.svg"), options: .withoutOverwriting)
         try Data("Synthetic installer fixture. Not a disk image.".utf8)
             .write(to: root.appendingPathComponent("Old Installer (demo).dmg"), options: .withoutOverwriting)
+        let scratch = root.appendingPathComponent("Abandoned download.crdownload")
+        try Data("Synthetic abandoned download from an older session.".utf8).write(to: scratch, options: .withoutOverwriting)
+        let oldDate = Date.now.addingTimeInterval(-90 * 86_400)
+        for name in ["Abandoned download.crdownload", "Old Installer (demo).dmg"] {
+            try FileManager.default.setAttributes([.modificationDate: oldDate],
+                                                  ofItemAtPath: root.appendingPathComponent(name).path)
+        }
         return root
     }
 }
