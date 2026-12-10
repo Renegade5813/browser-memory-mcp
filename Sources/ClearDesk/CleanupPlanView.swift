@@ -323,7 +323,9 @@ struct CleanupPlanView: View {
                     Entry(candidate: $0, reviewOnly: hasInstructions || $0.reviewOnly, modelReason: nil)
                 }
             }
-            if keep.isEmpty && keepOnly { keep = Array(retained.prefix(6)) }
+            if keep.isEmpty && CleanupPlanDecision.requestsKeepGuidance(priority) {
+                keep = Array(retained.prefix(6))
+            }
             let answer = choice?.answer.trimmingCharacters(in: .whitespacesAndNewlines)
             phase = .ready(Plan(entries: entries, keep: keep, answer: answer?.isEmpty == false ? answer : nil,
                                 considered: candidates.count, available: count, model: choice == nil ? nil : model))
@@ -348,7 +350,8 @@ struct CleanupPlanView: View {
         let instructions = """
             You are a folder cleanup advisor. Address the user's actual question or statement first in answer.
             A user may ask what to keep, ask for an explanation, set a preference, or request a cleanup plan.
-            For a keep question, name observed files and add keep entries with why they matter. Propose no removals
+            For a request to keep or preserve files, put them in keep entries with why they matter. Keep entries
+            must be present when the answer names observed files to keep. Propose no removals
             unless asked for them. A general question can use an empty entries array. For an instruction, tell the
             user how it affected the advice. For a cleanup plan, rank strong evidence of replaceability first.
             Use only listed IDs in entries. Only cleanup candidates can receive trash or review. Either list can

@@ -73,9 +73,19 @@ public struct CleanupPlanDecision: Decodable, Sendable {
         }
     }
 
+    public static func requestsKeepGuidance(_ input: String) -> Bool {
+        let words = input.lowercased().split { !$0.isLetter && !$0.isNumber }
+        return !Set(words).isDisjoint(with: ["keep", "preserve", "retain", "protect"])
+    }
+
     public static func asksWhatToKeep(_ input: String) -> Bool {
-        let words = Set(input.lowercased().split { !$0.isLetter && !$0.isNumber })
-        return !words.isDisjoint(with: ["what", "which"]) && !words.isDisjoint(with: ["keep", "preserve", "retain"])
+        let normalized = input.lowercased().replacingOccurrences(of: "’", with: "'")
+        let words = Set(normalized.split { !$0.isLetter && !$0.isNumber })
+        let stopsRemoval = ["no removals", "not ready to remove", "not ready to delete",
+                            "don't remove anything", "do not remove anything", "don't delete anything",
+                            "do not delete anything", "keep everything"]
+        if stopsRemoval.contains(where: normalized.contains) { return true }
+        return !words.isDisjoint(with: ["what", "which"]) && requestsKeepGuidance(input)
             && words.isDisjoint(with: ["remove", "delete", "trash", "discard"])
     }
 }

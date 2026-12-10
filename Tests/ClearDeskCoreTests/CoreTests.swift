@@ -388,5 +388,7 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
     #expect(validated.first?.disposition == .keep)
     #expect(CleanupPlanDecision.asksWhatToKeep("Which files should I keep?"))
     #expect(!CleanupPlanDecision.asksWhatToKeep("What should I keep and what should I delete?"))
+    #expect(CleanupPlanDecision.requestsKeepGuidance("I want to preserve my project files."))
+    #expect(CleanupPlanDecision.asksWhatToKeep("Preserve my notes. I’m not ready to remove anything."))
     #expect(CleanupPlanDecision.validate(output, candidateIDs: [1, 4], inventoryIDs: [2], keepOnly: true).map(\.id) == [1])
 }
