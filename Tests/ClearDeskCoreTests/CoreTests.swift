@@ -285,3 +285,31 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         #expect(FileManager.default.fileExists(atPath: readme.url.path))
     }
 }
+
+@Test func browserTreeRetainsNestedAndEmptyFoldersAndSearchPaths() throws {
+    try fixture { root in
+        try write(root, "Project/Docs/meeting notes.txt", "notes")
+        try write(root, "Other/meeting notes.txt", "different notes")
+        try write(root, "Project/Package.swift", "// manifest")
+        try write(root, "Project/.build/workspace-state.json", "{}")
+        try write(root, "Project/.build/Products/output.bin", "output")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Project/Empty"), withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Sample.app"), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Alias"),
+                                                   withDestinationURL: root.appendingPathComponent("Project"))
+        let tree = try ScanEngine().scan(root, includeOrganizationSuggestions: false).fileTree
+        let project = try #require(tree.roots.first { $0.item.url.lastPathComponent == "Project" })
+        let empty = try #require(project.children.first { $0.item.url.lastPathComponent == "Empty" })
+        #expect(empty.item.isDirectory && empty.children.isEmpty)
+        let generated = try #require(project.children.first { $0.item.url.lastPathComponent == ".build" })
+        #expect(generated.children.first { $0.item.url.lastPathComponent == "Products" }?.children.first?.item.url.lastPathComponent == "output.bin")
+        let package = try #require(tree.roots.first { $0.item.url.lastPathComponent == "Sample.app" })
+        #expect(package.children.isEmpty)
+        #expect(!tree.roots.contains { $0.item.url.lastPathComponent == "Alias" })
+        let results = tree.matching("MEETING NOTES")
+        #expect(results.map(\.item.url.lastPathComponent) == ["Other", "Project"])
+        #expect(results.last?.children.first?.item.url.lastPathComponent == "Docs")
+        #expect(results.last?.children.first?.children.first?.item.url.lastPathComponent == "meeting notes.txt")
+        #expect(tree.matching("Project/Empty").first?.children.first?.item.url.lastPathComponent == "Empty")
+    }
+}

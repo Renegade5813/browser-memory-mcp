@@ -62,6 +62,7 @@ public struct ScanReport: Sendable {
     public let skipped: Int
     public let findings: [Finding]
     public let inventory: [FileEvidence]
+    public let fileTree: FileTree
     let duplicateKeepers: Set<URL>
 
     private var storageFindings: [Finding] {

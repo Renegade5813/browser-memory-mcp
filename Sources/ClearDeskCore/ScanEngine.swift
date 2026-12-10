@@ -51,10 +51,12 @@ public struct ScanEngine: Sendable {
         var entries: [(url: URL, stamp: Stamp)] = []
         var findings: [Finding] = []
         var inventory: [FileEvidence] = []
+        var folders: [FileEvidence] = []
+        var closedFolders: [URL: FileTree.FolderContents] = [:]
         var files = 0
         var bytes: Int64 = 0
         var skipped = 0
-        var pending = [(url: root, insideProject: false, insideOrganized: false)]
+        var pending = [(url: root, insideProject: false, insideOrganized: false, insideGenerated: false)]
 
         while let folder = pending.popLast() {
             try Task.checkCancellation()
@@ -63,6 +65,7 @@ public struct ScanEngine: Sendable {
                 list = try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil)
             } catch {
                 if folder.url.path == root.path { throw error }
+                closedFolders[folder.url] = .unreadable
                 skipped += 1
                 continue
             }
@@ -78,33 +81,43 @@ public struct ScanEngine: Sendable {
                     continue
                 }
                 if stamp.kind == .directory {
-                    if folder.insideOrganized && GeneratedFolder.names.contains(name) {
-                        continue
-                    } else if GeneratedFolder.names.contains(name) {
-                        guard let reason = GeneratedFolder.evidence(entry),
-                              let tree = try? TreeSummary.read(entry, device: stamp.device) else {
-                            skipped += 1
-                            continue
-                        }
-                        files += tree.files
-                        bytes += tree.bytes
-                        let manualReview = name == "node_modules" || tree.containsPersonalFormats
-                        let detail = manualReview
-                            ? "\(tree.files) files. Inspect for local changes or personal files. This folder is excluded from suggested cleanup."
-                            : "\(tree.files) files in this build folder. Inspect for local changes before moving the folder."
-                        inventory.append(FileEvidence(url: entry, stamp: stamp, bytes: tree.bytes, insideProject: insideProject))
-                        findings.append(Finding(url: entry, category: .buildOutput, bytes: tree.bytes,
-                            reason: reason, detail: detail, requiresManualReview: manualReview,
-                            verification: .generated(stamp: stamp, digest: tree.digest)))
-                    } else if packages.contains(ext) {
+                    let isGenerated = GeneratedFolder.names.contains(name)
+                    if packages.contains(ext) {
+                        folders.append(FileEvidence(url: entry, stamp: stamp, bytes: 0, insideProject: insideProject))
+                        closedFolders[entry] = .package
                         skipped += 1
-                    } else {
-                        pending.append((entry, insideProject, folder.insideOrganized || name == "Organized"))
+                        continue
                     }
+                    var size: Int64 = 0
+                    if isGenerated && !folder.insideGenerated && !folder.insideOrganized {
+                        if let reason = GeneratedFolder.evidence(entry),
+                           let tree = try? TreeSummary.read(entry, device: stamp.device) {
+                            files += tree.files
+                            bytes += tree.bytes
+                            size = tree.bytes
+                            let manualReview = name == "node_modules" || tree.containsPersonalFormats
+                            let detail = manualReview
+                                ? "\(tree.files) files. Inspect for local changes or personal files. This folder is excluded from suggested cleanup."
+                                : "\(tree.files) files in this build folder. Inspect for local changes before moving the folder."
+                            findings.append(Finding(url: entry, category: .buildOutput, bytes: tree.bytes,
+                                reason: reason, detail: detail, requiresManualReview: manualReview,
+                                verification: .generated(stamp: stamp, digest: tree.digest)))
+                        } else {
+                            skipped += 1
+                        }
+                    }
+                    let directory = FileEvidence(url: entry, stamp: stamp, bytes: size, insideProject: insideProject)
+                    if isGenerated && size > 0 {
+                        inventory.append(directory)
+                    } else {
+                        folders.append(directory)
+                    }
+                    pending.append((entry, insideProject, folder.insideOrganized || name == "Organized",
+                                    folder.insideGenerated || isGenerated))
                     continue
                 }
                 inventory.append(FileEvidence(url: entry, stamp: stamp, bytes: stamp.length, insideProject: insideProject))
-                if folder.insideOrganized { continue }
+                if folder.insideOrganized || folder.insideGenerated { continue }
                 files += 1
                 if stamp.links == 1 { bytes += stamp.allocated }
                 if !insideProject && stamp.links == 1 && (OrganizeFolder.match(entry) != nil || installers.contains(ext)) {
@@ -161,6 +174,8 @@ public struct ScanEngine: Sendable {
             if a.bytes != b.bytes { return a.bytes > b.bytes }
             return a.url.path < b.url.path
         }
-        return ScanReport(root: root, scannedFiles: files, scannedBytes: bytes, skipped: skipped, findings: findings, inventory: inventory, duplicateKeepers: keepers)
+        let fileTree = FileTree(root: root, items: folders + inventory, closedFolders: closedFolders)
+        return ScanReport(root: root, scannedFiles: files, scannedBytes: bytes, skipped: skipped,
+                          findings: findings, inventory: inventory, fileTree: fileTree, duplicateKeepers: keepers)
     }
 }

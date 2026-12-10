@@ -10,7 +10,6 @@ struct FileAdvisorView: View {
     let desk: DeskModel
     let report: ScanReport
     let accessRoot: URL
-    @State private var search = ""
     @State private var selected: URL?
     @State private var lastUsed: Date?
     @State private var readingUsage = false
@@ -29,14 +28,7 @@ struct FileAdvisorView: View {
     }
 
     private var file: FileEvidence? {
-        report.inventory.first { $0.id == selected }
-    }
-
-    private var visibleFiles: [FileEvidence] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Array(report.inventory.lazy.filter {
-            query.isEmpty || relativePath($0.url).localizedStandardContains(query)
-        }.prefix(200))
+        selected.flatMap { report.fileTree.item(at: $0) }
     }
 
     var body: some View {
@@ -55,35 +47,13 @@ struct FileAdvisorView: View {
                 }
             }
             HSplitView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Files").font(.headline).accessibilityAddTraits(.isHeader)
-                    TextField("Find a file", text: $search)
-                        .accessibilityLabel("Find a file")
-                    List(selection: $selected) {
-                        ForEach(visibleFiles) { item in
-                            VStack(alignment: .leading) {
-                                Text(item.url.lastPathComponent).lineLimit(1)
-                                if case let path = relativePath(item.url), path != item.url.lastPathComponent {
-                                    Text(path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            .tag(item.id)
-                        }
-                    }
-                    if visibleFiles.isEmpty {
-                        Text(report.inventory.isEmpty ? "No files left in this folder" : "No matching files")
-                            .foregroundStyle(.secondary)
-                    }
-                    if visibleFiles.count == 200 {
-                        Text("Showing up to 200 files. Search by name or path.").font(.caption)
-                    }
-                }
-                .frame(minWidth: 215, idealWidth: 255)
+                FileBrowserView(tree: report.fileTree, selection: $selected)
+                    .frame(minWidth: 230, idealWidth: 300)
                 if let file {
                     detail(file).frame(minWidth: 420, maxWidth: .infinity)
                 } else {
-                    ContentUnavailableView("Choose a file", systemImage: "doc.text.magnifyingglass",
-                                           description: Text("Select a file to ask File Advisor about it."))
+                    ContentUnavailableView("Choose a file or folder", systemImage: "doc.text.magnifyingglass",
+                                           description: Text("Select an item to ask File Advisor about it."))
                         .frame(minWidth: 420, maxWidth: .infinity)
                 }
             }
@@ -139,7 +109,18 @@ struct FileAdvisorView: View {
                         if case let path = relativePath(file.url), path != file.url.lastPathComponent {
                             Text(path).foregroundStyle(.secondary)
                         }
-                        Text("\(diskSize(file.bytes)) · Modified \(file.modified.formatted(date: .abbreviated, time: .omitted))")
+                        let kind = file.isDirectory && file.bytes == 0 ? "Folder" : diskSize(file.bytes)
+                        Text("\(kind) · Modified \(file.modified.formatted(date: .abbreviated, time: .omitted))")
+                        if file.isDirectory {
+                            switch report.fileTree.folderContents(at: file.id) {
+                            case .package:
+                                Text("Package contents can be opened in Finder.").foregroundStyle(.secondary)
+                            case .unreadable:
+                                Text("Clear Desk couldn’t read this folder.").foregroundStyle(.secondary)
+                            case .accessible:
+                                EmptyView()
+                            }
+                        }
                         if let lastUsed {
                             Text("Spotlight last used \(lastUsed.formatted(date: .abbreviated, time: .shortened))")
                         } else if readingUsage {

@@ -15,7 +15,7 @@ The script builds and locally signs the app. Run `bash scripts/test.sh` to verif
 
 ## File Advisor
 
-Choose **Allow Folder Access** to open a folder. Search for a file by name or path, then ask a question in the advisor. The advisor considers project context, modification time, Spotlight usage when available, and evidence such as exact duplicates.
+Choose **Allow Folder Access** to open a folder. Expand folders with their disclosure arrows, or search by name or relative path. Search opens matching branches and keeps their parent folders visible. Empty folders remain in the tree. The browser skips symbolic links and most hidden entries, and shows app bundles and similar packages as a single item. Select a file or folder to ask a question in the advisor. The advisor considers project context, modification time, Spotlight usage when available, and evidence such as exact duplicates.
 
 Chat uses Apple's on-device Foundation Model on macOS 26 or later with Apple Intelligence enabled. For supported plain-text files, the advisor can read up to 3,000 bytes from the beginning of the selected file when you ask. Turn off **Include a text excerpt when I ask** to use metadata alone. Exact duplicate guidance is also available through **Do I still need it?** when the model is unavailable.
 
