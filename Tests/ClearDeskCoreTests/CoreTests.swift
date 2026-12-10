@@ -355,3 +355,38 @@ private func write(_ root: URL, _ path: String, _ text: String) throws {
         #expect(report.folderAdvice(for: note) == nil)
     }
 }
+
+@Test func cleanupPlanIncludesScopedKeepEvidence() throws {
+    try fixture { root in
+        try write(root, "Inbox/Receipt.txt", "same content")
+        try write(root, "Inbox/Receipt copy.txt", "same content")
+        try write(root, "Inbox/Project/Package.swift", "// manifest")
+        try write(root, "Inbox/Project/README.md", "# original")
+        try write(root, "Inbox/Meeting notes.txt", "specific notes")
+        try write(root, "Other/Meeting notes.txt", "outside")
+        let report = try ScanEngine().scan(root)
+        let folder = report.root.appendingPathComponent("Inbox", isDirectory: true)
+        let candidates = report.cleanupCandidates(in: folder)
+        let keep = report.retentionEvidence(in: folder, excluding: candidates, question: "What should I keep from the meeting?")
+        #expect(keep.first?.file.url.lastPathComponent == "Meeting notes.txt")
+        #expect(Set(keep.map(\.file.url.lastPathComponent)) == ["Receipt.txt", "Package.swift", "README.md", "Meeting notes.txt"])
+        #expect(keep.allSatisfy { $0.file.url.path.hasPrefix(folder.path + "/") })
+        #expect(keep.first { $0.file.url.lastPathComponent == "Receipt.txt" }?.reason.contains("verified copy") == true)
+    }
+}
+
+@Test func cleanupPlanNeverOffersAKeepDecisionOrUnknownFileForRemoval() {
+    let output: [CleanupPlanDecision] = [
+        .init(id: 1, disposition: .trash, reason: ""),
+        .init(id: 2, disposition: .trash, reason: ""),
+        .init(id: 3, disposition: .trash, reason: ""),
+        .init(id: 1, disposition: .keep, reason: ""),
+        .init(id: 4, disposition: .review, reason: "")
+    ]
+    let validated = CleanupPlanDecision.validate(output, candidateIDs: [1, 4], inventoryIDs: [2], keepOnly: false)
+    #expect(validated.map(\.id) == [1, 4])
+    #expect(validated.first?.disposition == .keep)
+    #expect(CleanupPlanDecision.asksWhatToKeep("Which files should I keep?"))
+    #expect(!CleanupPlanDecision.asksWhatToKeep("What should I keep and what should I delete?"))
+    #expect(CleanupPlanDecision.validate(output, candidateIDs: [1, 4], inventoryIDs: [2], keepOnly: true).map(\.id) == [1])
+}
