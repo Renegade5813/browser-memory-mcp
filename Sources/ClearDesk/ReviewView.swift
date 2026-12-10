@@ -209,12 +209,15 @@ struct ReviewView: View {
                     }
                     Divider()
                     Button("Ask File Advisor", systemImage: "bubble.left.and.text.bubble.right", action: openAdvisor)
-                    detailBlock("Why it was flagged", item.reason)
-                    if !item.detail.isEmpty { detailBlock("Scan details", item.detail) }
-                    if let keeper = item.keeper { detailBlock("Matching copy to keep", keeper.path) }
-                    if let destination = item.suggestedFolder {
-                        detailBlock("Proposed folder", "Organized/\(destination)")
+                    if let destination = item.organizationDestination {
+                        detailBlock("Optional move", destination)
+                        Text("\(item.reason) \(item.detail)")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     } else {
+                        detailBlock("Why it was flagged", item.reason)
+                        if !item.detail.isEmpty { detailBlock("Scan details", item.detail) }
+                        if let keeper = item.keeper { detailBlock("Matching copy to keep", keeper.path) }
                         detailBlock("Proposed action", "Move to Trash · \(diskSize(item.bytes)) estimated")
                     }
                 } else {

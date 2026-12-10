@@ -150,8 +150,8 @@ public struct ScanEngine: Sendable {
                     requiresManualReview: true, verification: .regular(item.stamp)))
             } else if item.url.deletingLastPathComponent().path == root.path, let category = OrganizeFolder.match(item.url) {
                 findings.append(Finding(url: item.url, category: .organize, bytes: item.stamp.allocated,
-                    reason: "This loose file can be grouped by type.",
-                    detail: "Move to Organized/\(category.rawValue) inside the selected folder.",
+                    reason: "Grouping this file with similar files is optional.",
+                    detail: "The file and its contents are kept when you organize it.",
                     suggestedFolder: category.rawValue, verification: .regular(item.stamp)))
             }
         }
